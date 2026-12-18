@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Idempotency\Exception;
+
+use KaririCode\Exception\RuntimeException;
+use Throwable;
+
+// ── Exception: StoreUnavailableException ─────────────────────────────
+// A store that did not answer, or answered wrong (code 5540).
+// ─────────────────────────────────────────────────────────────────────
+
+/**
+ * The store of the keys could not claim, complete or release one: the
+ * connection failed, the server refused the command, or the reply had a
+ * shape no script of the package returns. Nothing tells whether the key is
+ * in use, so the request is not run: idempotency fails closed. The family
+ * is Runtime, which an API answers with 500.
+ *
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-004): a kariricode/contract Runtime failure, code IDEM_5540
+ * (IdempotencyCode::StoreUnavailable). Its private constructor fixes the
+ * code; each named constructor states one rule. It implements
+ * IdempotencyException.
+ *
+ * Preconditions: built only by its named constructors; a message states
+ * the rule and never repeats what the server said (E-047): the cause is
+ * the previous exception.
+ *
+ * Thread-safety: an exception, created per failure.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     $store->claim($key, $entry, 60);   // StoreUnavailableException IDEM_5540 when Redis is down
+ *
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-002, ADR-004.
+ *
+ * @api
+ */
+final class StoreUnavailableException extends RuntimeException implements IdempotencyException
+{
+    private function __construct(string $message, ?Throwable $previous = null)
+    {
+        parent::__construct(errorCode: IdempotencyCode::StoreUnavailable, message: $message, previous: $previous);
+    }
+
+    public static function unreachable(Throwable $previous): self
+    {
+        return new self('The store of idempotency keys could not be reached.', $previous);
+    }
+
+    public static function commandRejected(): self
+    {
+        return new self('The store of idempotency keys refused a command.');
+    }
+
+    public static function malformedReply(): self
+    {
+        return new self('The store of idempotency keys answered with a reply no script of the package returns.');
+    }
+}
