@@ -35,6 +35,7 @@ Where each decision about `kariricode/idempotency` 1.0.0 is written down, and ho
 | [ADR-004](adr/ADR-004-exceptions-and-the-idem-code-block.md) | Which family each exception belongs to, and how the IDEM block is laid out |
 | [ADR-005](adr/ADR-005-instruction-lane.md) | How the speed of the request path is kept, with an instruction lane |
 | [SPEC-001](spec/SPEC-001-idempotency.md) | Normative behaviour: the types, the claims, the stores, the HTTP edge and the known limits |
+| [QD-V480](quality/QD-V480-COMPLIANCE.md) | Specification 4.8.1 gate evidence, with its status |
 | [SECURITY](../SECURITY.md) | How to report a vulnerability; the threat model and the ASVS map |
 
 ## ARFA 1.3 — declared level 1
@@ -65,7 +66,7 @@ kariricode-idempotency/
 │   ├── Conformance/         Specification 4.8.1 rules over src/, §30 and §31, the code block registry
 │   └── Support/             a clock the tests move, a handler that counts
 ├── tools/quality/           the lane idempotency-http and its baseline
-└── docs/                    ADRs, SPEC-001
+└── docs/                    ADRs, SPEC-001, the quality record
 ```
 
 ## Verifying

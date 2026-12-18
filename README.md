@@ -310,7 +310,9 @@ try {
 ## Conformance
 
 This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
-ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`).
+ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record,
+measured on the CI run of the revision, is
+[QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
 
 | Standard | Declared in `composer.json` |
 |---|---|
