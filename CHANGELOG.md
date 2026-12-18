@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to this package are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] — 2026-12-18
+
+The first release: the `Idempotency-Key` field of
+draft-ietf-httpapi-idempotency-key-header-09 at the PSR-15 edge, over a core
+that knows no HTTP and an atomic store (ADR-001 to ADR-005).
+
+### Added
+
+- `Core\Idempotency`: `begin()` claims a key in a scope for a request with
+  its fingerprint and answers Acquired, Replayed, Outstanding or
+  Mismatched; `complete()` keeps the payload of an acquired claim for the
+  time to live of its key; `abandon()` gives the key back.
+- `Contract\IdempotencyStore`, three atomic steps, and two stores:
+  `Core\Store\RedisStore`, one Lua script over one key per step, and
+  `Core\Store\InMemoryStore`, the keys of one process.
+- `ValueObject\KeyFormat` (16 to 255 unreserved characters by default, or a
+  UUID only), `IdempotencyKey`, `Entry`, `Claim`, and `Enum\Outcome`.
+- `Integration\Http\IdempotencyMiddleware`: guards POST and PATCH by
+  default; reads the field as an RFC 9651 String; answers a missing key or
+  a key out of the format with 400, a key in flight with 409 and a key used
+  with another request with 422, as RFC 9457 problem details with a Link to
+  the documentation; keeps every response below 500 but 408, 409, 425 and
+  429, and replays it byte for byte without `Set-Cookie`, `Date` and the
+  hop-by-hop fields.
+- Codes IDEM 5500–5599 (`InvalidKeyException` 5500,
+  `ClaimNotAcquiredException` 5520, `StoreUnavailableException` 5540,
+  `CorruptRecordException` 5541, `InvalidSettingException` 5570), one final
+  class per code.
+- The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
+
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.0

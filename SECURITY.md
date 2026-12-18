@@ -1,0 +1,75 @@
+# Security Policy
+
+## Supported versions
+
+| Version | Supported |
+|---|---|
+| 1.x | yes |
+
+## Reporting a vulnerability
+
+Report it privately through GitHub's
+[security advisories](https://github.com/KaririCode-PHP/idempotency/security/advisories/new),
+or by e-mail to walmir.silva@kariricode.org. Please do not open a public
+issue.
+
+## Threat model
+
+The key comes from the client, and the response the package keeps may hold
+what only that client should see: an order, a payment, a token. The package
+must run a repeated request once, must not hand one client a response kept
+for another, and must not let a key reach the store unchecked. It defends
+these things:
+
+| Threat | Defence |
+|---|---|
+| A request run twice: two requests with one key at the same moment, on one node or on two | reading and claiming a key are one atomic step, a Lua script over one key in Redis (SPEC-001 §4, ADR-002) |
+| A request that outlived its lock undoing the claim that followed it | each claim has a token of 16 random bytes; complete and release change a key only while it holds the pending entry of that token |
+| One client receiving another's kept response, by guessing or reusing its key | keys live in a scope the application gives (the principal or the tenant), the default format asks for 16 characters or more, and the store sees a SHA-256 of the scope and the key (draft §5) |
+| A key reused for another request, to get a response kept for something else | the fingerprint covers the method, the path, the query, the Content-Type and the body; another fingerprint is 422 |
+| A key that breaks the store or its scripts: injection, control characters, a huge value | a key is checked against the published format before it is used: 1 to 255 unreserved characters, or a UUID; the field is parsed by RFC 9651 |
+| A store that cannot answer letting requests run unguarded | the request is not run: 5540 or 5541, idempotency fails closed |
+| Session state replayed to someone else | `Set-Cookie` is never kept; neither are `Date` and the hop-by-hop fields |
+| Input in logs through an exception | messages name the rule and never repeat a key, a record or what Redis said (E-047) |
+
+Out of scope, by design:
+
+- Authentication: the scope is only as good as the principal the
+  application gives; run the middleware after authentication.
+- Encryption of the kept responses at rest: Redis holds them in clear for
+  the time to live of their keys; protect it as any store of the
+  application's data.
+- Operations longer than the lock, and handlers that are not
+  transactional: see SPEC-001 §6.
+
+## ASVS 5.0 requirement map
+
+The target is level 1; ASVS verifies applications, so each row names what
+the package does and what stays with the application. The requirement text
+is summarized here; the authoritative wording is in
+[OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0), chapters V2,
+V14 and V15.
+
+| Requirement | Level | What the package does | Left to the application | Evidence |
+|---|---|---|---|---|
+| V2.2.1 input is validated against an expected structure and limits | 1 | the field is parsed by RFC 9651 and the key checked against the published format before it is used | publish the format and the page that documents it | `KeyFieldTest`, `KeyFormatTest`, `IdempotencyMiddlewareTest` |
+| V2.3.4 business logic locks keep a limited resource from being booked twice | 2 | a key is claimed atomically, so a repeated request runs once | name the operations a key guards | `IdempotencyTest`, `RedisStoreTest` |
+| V14.2.2 sensitive data is not kept in caches, or is purged after use | 2 | a kept response lives for the time to live of its key, 1 second to 30 days, and `Set-Cookie` is never kept | choose the time to live; keep secrets out of responses a retry may get | `IdempotencyTest`, `ResponseRecordTest` |
+| V15.4.2 checks of a resource's state and the actions on it are one atomic operation | 3 | claim, complete and release are each one Lua script over one key | use a shared store with several workers or nodes | `RedisStoreTest`, `InMemoryStoreTest` |
+
+## Supply chain
+
+- Runtime dependencies: `kariricode/exception`, which needs
+  `kariricode/contract`, and the PSR interfaces `psr/clock`,
+  `psr/http-factory`, `psr/http-message`, `psr/http-server-handler` and
+  `psr/http-server-middleware`.
+- `composer.lock` is committed. `composer security` validates the manifest,
+  audits the runtime lock and the toolchain lock (`.kcode/composer.lock`)
+  for advisories, and scans the tree for secrets.
+- `composer sbom` writes a CycloneDX document; CI keeps it as a build
+  artifact.
+- CI installs kcode with a verified checksum, pins every action by its full
+  commit SHA and every service image by its digest, and runs the dependency
+  review on pull requests.
+- Release tags are created and signed by the maintainer (Specification 4.8
+  §32.2).

@@ -1,0 +1,14 @@
+{
+    "schema_version": "1.0",
+    "php_version": "8.4.29",
+    "lanes": {
+        "idempotency-http/jit": {
+            "instructions": 30681037,
+            "ratio": null
+        },
+        "idempotency-http/opcache": {
+            "instructions": 19234528,
+            "ratio": null
+        }
+    }
+}

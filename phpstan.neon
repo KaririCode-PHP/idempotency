@@ -1,0 +1,22 @@
+includes:
+    # Spec 4.6 §13: cognitive complexity <= 15 per method; kcode installs
+    # the rule with the toolchain (devkit.php).
+    - .kcode/vendor/tomasvotruba/cognitive-complexity/config/extension.neon
+
+parameters:
+    level: max
+    phpVersion: 80400
+    paths:
+        - src
+        - tests
+    # kcode installs PHPUnit and the PHP parser the conformance suite reads
+    # the sources with into .kcode/ (CONTRIBUTING.md).
+    scanDirectories:
+        - .kcode/vendor/phpunit/phpunit/src
+        - .kcode/vendor/nikic/php-parser/lib
+    treatPhpDocTypesAsCertain: false
+    cognitive_complexity:
+        function: 15
+        class: 1000
+        dependency_tree: 1000
+        dependency_tree_types: []

@@ -1,0 +1,375 @@
+# KaririCode Idempotency
+
+[![CI](https://github.com/KaririCode-PHP/idempotency/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/idempotency/actions/workflows/ci.yml)
+[![Packagist](https://img.shields.io/packagist/v/kariricode/idempotency)](https://packagist.org/packages/kariricode/idempotency)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4)](composer.json)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
+[![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
+[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
+
+Idempotency-Key for HTTP APIs on PHP 8.4: a retried POST or PATCH runs once and its response is replayed, as draft-ietf-httpapi-idempotency-key-header asks, over an atomic store in memory or in Redis.
+
+POST and PATCH are not idempotent: a client that sends a request again
+after a timeout, because it cannot tell whether the first one got through,
+may create the order twice. With this package the client sends an
+`Idempotency-Key` with the request; the first request with a key runs and
+its response is kept, and a request that repeats it gets the same response
+without running. A key reused with another request is refused with 422, a
+key whose request is still in flight with 409, and a missing key with 400,
+the answers of the IETF draft. The claims are atomic, in Redis across every
+node, and the core knows no HTTP, so a queue consumer uses it too.
+
+## Contents
+
+- [Overview](#overview)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
+- [What is kept](#what-is-kept)
+- [Stores](#stores)
+- [Without HTTP](#without-http)
+- [Limits](#limits)
+- [Architecture](#architecture)
+- [Ecosystem](#ecosystem)
+- [Errors](#errors)
+- [Conformance](#conformance)
+- [Compatibility](#compatibility)
+- [Development](#development)
+- [Documentation](#documentation)
+- [Security](#security)
+- [Contributing](#contributing)
+- [Changelog](#changelog)
+- [License](#license)
+
+## Overview
+
+- **The draft, as written.** The `Idempotency-Key` field of
+  draft-ietf-httpapi-idempotency-key-header-09, read as an RFC 9651
+  Structured Field; 400, 409 and 422 as RFC 9457 problem details, with a
+  link to the page that documents the keys
+  ([ADR-001](docs/adr/ADR-001-the-draft-and-a-core-without-http.md),
+  [ADR-003](docs/adr/ADR-003-the-http-edge.md)).
+- **Atomic claims.** Reading a key and claiming it are one step, in a Lua
+  script in Redis, so two requests with one key never both run, on one node
+  or on many; a token per claim keeps a request that outlived its lock from
+  undoing the next one
+  ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md)).
+- **Keys in a scope.** A key lives in the scope the application gives, the
+  authenticated client or the tenant, and the store sees only a SHA-256 of
+  both.
+- **A published key format.** 16 to 255 unreserved characters by default,
+  or a UUID only, checked before a key reaches the store, as the draft asks.
+- **Fails closed.** A store that does not answer stops the request instead
+  of running it unguarded.
+- **A core without HTTP.** `Idempotency` claims, completes and abandons keys
+  for any transport; the PSR-15 middleware is one caller of it.
+
+## Requirements
+
+PHP ^8.4, `kariricode/exception` ^2.2.2, and the interfaces of PSR-7, PSR-15,
+PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
+later. Any PSR-17 factory builds the responses; the tests use nyholm/psr7.
+
+## Installation
+
+```bash
+composer require kariricode/idempotency
+```
+
+## Usage
+
+The middleware guards POST and PATCH. The first request with a key runs;
+the request that repeats it gets the kept response; another request with the
+same key gets 422.
+
+```php
+use KaririCode\Idempotency\Core\Idempotency;
+use KaririCode\Idempotency\Core\Store\InMemoryStore;
+use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+$psr17 = new Psr17Factory();
+$middleware = new IdempotencyMiddleware(
+    idempotency: new Idempotency(new InMemoryStore()),
+    scope: static fn(ServerRequestInterface $request): string => $request->getHeaderLine('X-Client'),
+    responses: $psr17,
+    streams: $psr17,
+    documentation: 'https://developer.example.com/idempotency',
+);
+
+$createOrder = new class ($psr17) implements RequestHandlerInterface {
+    public int $orders = 0;
+
+    public function __construct(private readonly Psr17Factory $psr17) {}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        ++$this->orders;
+
+        return $this->psr17->createResponse(201)->withHeader('Location', '/orders/' . $this->orders);
+    }
+};
+
+$post = static fn(string $body): ServerRequestInterface => $psr17->createServerRequest('POST', '/orders')
+    ->withHeader('X-Client', 'ana')
+    ->withHeader('Idempotency-Key', '"8e03978e-40d5-43e8-bc93-6894a57f9324"')
+    ->withBody($psr17->createStream($body));
+
+echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine('Location'), "\n";   // /orders/1
+echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine('Location'), "\n";   // /orders/1, replayed
+echo $middleware->process($post('{"total":99}'), $createOrder)->getStatusCode(), "\n";               // 422
+echo $createOrder->orders, "\n";                                                                     // 1
+```
+
+The 422 is a problem detail with a Link to the documentation:
+
+```http
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/problem+json
+Content-Language: en
+Link: <https://developer.example.com/idempotency>; rel="describedby"
+
+{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"Idempotency-Key is already used by another request: send this one with a new key."}
+```
+
+| The request | The answer |
+|---|---|
+| a method the middleware does not guard | runs as it is |
+| no `Idempotency-Key` | 400, or runs as it is with `required: false` |
+| a field that is no String, or a key out of the format | 400 |
+| a new key | runs; its response is kept, unless it asks the client to try again |
+| a key whose request completed, the same fingerprint | the kept response, without running |
+| a key whose request is still in flight | 409 |
+| a key used with another fingerprint | 422 |
+
+## Keys, scopes and fingerprints
+
+- **The key format** is what the API publishes and checks: `new
+  KeyFormat()`, 16 to 255 characters of `A–Z a–z 0–9 - . _ ~`, takes UUIDs
+  and random strings; `new KeyFormat(minLength: 32)` asks for longer ones;
+  `KeyFormat::uuid()` takes a UUID and nothing else. Give it to the
+  middleware as `format:`.
+- **The scope** is a closure of the request, required: the authenticated
+  principal or the tenant, so one client never gets a response kept for
+  another. Run the middleware after authentication.
+- **The fingerprint** is, by default, a SHA-256 of the method, the path, the
+  query, the Content-Type and the body, so a key reused for another
+  operation is 422 too. `fingerprint:` takes a closure of the request and
+  its body to fingerprint only part of it, as the draft allows.
+- **Methods**: `methods: ['POST', 'PATCH', 'DELETE']` guards more.
+- **Times**: `new Idempotency($store, ttlSeconds: 86400, lockSeconds: 60)`;
+  a completed key lives for its time to live, and a key in flight stays
+  locked for its lock, the longest the operation takes.
+
+## What is kept
+
+A response below 500 is kept and replayed with its status, reason phrase,
+fields and body, byte for byte, but `408`, `409`, `425` and `429`, which ask
+the client to try again. A 5xx response, and an exception of the handler,
+release the key, so the retry runs the request again: the work of the
+handler must be transactional. A replay leaves out `Set-Cookie`, `Date` and
+the hop-by-hop fields of RFC 9110 §7.6.1.
+
+## Stores
+
+`InMemoryStore` keeps the keys of one process: for tests and a
+long-running server with one worker. Every other deployment needs a store
+that its workers and nodes share, `RedisStore`:
+
+```php
+// illustrative: needs a Redis server
+use KaririCode\Idempotency\Core\Idempotency;
+use KaririCode\Idempotency\Core\Store\RedisStore;
+
+$redis = new \Redis();
+$redis->connect('127.0.0.1', 6379);
+
+$idempotency = new Idempotency(new RedisStore($redis, prefix: 'shop:idempotency:'), ttlSeconds: 86400, lockSeconds: 30);
+```
+
+Each step is one Lua script over one key, which Redis Cluster routes; the
+connection must not use `OPT_SERIALIZER`. Another store implements
+`Contract\IdempotencyStore`, with three atomic steps: `claim()`,
+`complete()` and `release()`.
+
+## Without HTTP
+
+`Idempotency` does not know HTTP: a queue consumer claims the message id,
+and a redelivered message gets the result of the first.
+
+```php
+use KaririCode\Idempotency\Core\Idempotency;
+use KaririCode\Idempotency\Core\Store\InMemoryStore;
+use KaririCode\Idempotency\Enum\Outcome;
+use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+use KaririCode\Idempotency\ValueObject\KeyFormat;
+
+$idempotency = new Idempotency(new InMemoryStore());
+$consume = static function (string $id, string $body) use ($idempotency): string {
+    $claim = $idempotency->begin(new IdempotencyKey($id, KeyFormat::uuid()), hash('sha256', $body), scope: 'invoices');
+
+    if ($claim->outcome === Outcome::Acquired) {
+        $invoice = 'invoice for ' . $body;
+        $idempotency->complete($claim, $invoice);
+
+        return $invoice;
+    }
+
+    return $claim->payload ?? 'still running';
+};
+
+echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // invoice for order 7
+echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // invoice for order 7, from the first run
+```
+
+## Limits
+
+- A request that runs longer than the lock of its key can run twice, when a
+  retry claims the key after the lock ends.
+- The bodies of a guarded request and of its response are read whole, and a
+  kept response stays in the store for the time to live of its key.
+- The memory store does not share its keys between processes.
+- The answers use the problem type `about:blank`; the page given as
+  `documentation` explains them.
+
+[SPEC-001 §6](docs/spec/SPEC-001-idempotency.md#6-known-limits) lists them
+with their reasons.
+
+## Architecture
+
+| Path | Files | Role |
+|---|---|---|
+| `src/Core` | 2 | `Idempotency`, and the `SystemClock` of the memory store (`@internal`) |
+| `src/Core/Store` | 3 | `InMemoryStore`, `RedisStore`, and the `EntryCodec` Redis keeps entries with (`@internal`) |
+| `src/Contract` | 1 | `IdempotencyStore`, the port of the keys |
+| `src/ValueObject` | 4 | `KeyFormat`, `IdempotencyKey`, `Entry`, `Claim` |
+| `src/Enum` | 1 | `Outcome` |
+| `src/Integration/Http` | 3 | `IdempotencyMiddleware`, and the `KeyField` parser and `ResponseRecord` codec (`@internal`) |
+| `src/Exception` | 7 | `IdempotencyCode`, `IdempotencyException` and five final exceptions, one per code |
+| `tests` | 17 | Unit, Integration (RedisStore against Redis), Conformance, Support |
+
+Details: [docs/README.md](docs/README.md). Working on the package:
+[CONTRIBUTING.md](CONTRIBUTING.md). Security policy:
+[SECURITY.md](SECURITY.md).
+
+## Ecosystem
+
+```text
+client ── Idempotency-Key: "…" ──▶ IdempotencyMiddleware (PSR-15) ──▶ handler
+                                        │  KeyField · KeyFormat · fingerprint · scope
+                                        ▼
+                                   Idempotency ── claim / complete / release ──▶ IdempotencyStore
+                                                                                  ├─ RedisStore (Lua, every node)
+                                                                                  └─ InMemoryStore (one process)
+kariricode/exception ^2.2.2   family bases · IDEM 5500–5599
+```
+
+In the kariricode/framework pipeline the middleware goes after
+authentication, so the scope can read the principal: in the Application
+slot, or on the routes that create or change resources. kariricode/http's
+ProblemDetails answers the failures of the store; kariricode/rest-api
+writes the responses that are kept and replayed.
+
+## Errors
+
+Codes come from block 5500–5599, which CODE-BLOCKS.md of
+`kariricode/exception` registers for kariricode/idempotency under the prefix
+IDEM. `$e->errorCode` is the `IdempotencyCode` case and `getCode()` its
+integer; messages start with `[IDEM_55xx]`, name the rule, and never repeat a
+value they were given. Every exception implements `IdempotencyException`
+([ADR-004](docs/adr/ADR-004-exceptions-and-the-idem-code-block.md)). The
+middleware answers the client's mistakes itself, so over HTTP only the store
+throws.
+
+| Code | Class | Family | Named constructors |
+|---|---|---|---|
+| IDEM_5500 | `InvalidKeyException` | Protocol | `outOfFormat()`, `notAUuid()` |
+| IDEM_5520 | `ClaimNotAcquiredException` | Configuration | `notAcquired()` |
+| IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `commandRejected()`, `malformedReply()` |
+| IDEM_5541 | `CorruptRecordException` | Runtime | `notAnEntry()`, `notAResponse()` |
+| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()` |
+
+```php
+use KaririCode\Idempotency\Exception\IdempotencyCode;
+use KaririCode\Idempotency\Exception\IdempotencyException;
+use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+
+try {
+    new IdempotencyKey('short');
+} catch (IdempotencyException $e) {
+    var_dump($e->errorCode === IdempotencyCode::InvalidKey);   // bool(true)
+    echo $e->getMessage(), "\n";   // [IDEM_5500] An idempotency key has the length its format sets, in letters, digits, "-", ".", "_" and "~".
+}
+```
+
+## Conformance
+
+This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
+ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`).
+
+| Standard | Declared in `composer.json` |
+|---|---|
+| KaririCode Specification | 4.8.1 |
+| ARFA | 1.3, level 1 |
+| OWASP ASVS | 5.0, level 1 |
+| Error codes | IDEM 5500–5599 |
+
+The editions it follows: draft-ietf-httpapi-idempotency-key-header-09,
+RFC 9651, RFC 9457 and RFC 9110
+([SPEC-001 §1](docs/spec/SPEC-001-idempotency.md#1-scope)). The ASVS 5.0
+requirements the package touches, with the tests behind them:
+[SECURITY.md](SECURITY.md#asvs-50-requirement-map).
+
+## Compatibility
+
+| | |
+|---|---|
+| PHP | 8.4, 8.5 |
+| Redis | 5.0 and later, with ext-redis 6.0 and later |
+| PSR | PSR-7 2.0, PSR-15 1.0, PSR-17 1.1, PSR-20 1.0 |
+
+Releases follow Semantic Versioning: the `@api` types keep their signatures
+within a major version; `@internal` ones may change.
+
+## Development
+
+```bash
+composer install   # the runtime and nyholm/psr7, from composer.lock
+kcode init         # the toolchain pinned in devkit.php, into .kcode/
+composer check     # style, PHPStan max, Psalm 1, complexity, loop audit, the suites, mutation
+```
+
+The integration suite runs `RedisStore` against the Redis at `REDIS_HOST` and
+`REDIS_PORT` (127.0.0.1:6379 by default) and is skipped without one.
+
+## Documentation
+
+- [docs/README.md](docs/README.md): where each decision is written down.
+- [SPEC-001](docs/spec/SPEC-001-idempotency.md): the normative behaviour.
+- ADRs: [the draft and the core](docs/adr/ADR-001-the-draft-and-a-core-without-http.md),
+  [claims and stores](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
+  [the HTTP edge](docs/adr/ADR-003-the-http-edge.md),
+  [exceptions](docs/adr/ADR-004-exceptions-and-the-idem-code-block.md),
+  [the instruction lane](docs/adr/ADR-005-instruction-lane.md).
+
+## Security
+
+Report a vulnerability as [SECURITY.md](SECURITY.md) describes; it also
+holds the threat model and the ASVS map.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
