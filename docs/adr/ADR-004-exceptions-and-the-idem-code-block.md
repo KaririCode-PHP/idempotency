@@ -44,8 +44,8 @@ kariricode/http's ProblemDetails.
 
 ### Negative
 
-- The package's registry test passes once a release of kariricode/exception
-  carries the claim.
+- The registry test reads the claim from the installed kariricode/exception:
+  the package requires ^2.2.2, the first release that carries it.
 
 ## Alternatives Considered
 

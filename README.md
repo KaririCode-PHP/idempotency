@@ -68,7 +68,7 @@ node, and the core knows no HTTP, so a queue consumer uses it too.
 
 ## Requirements
 
-PHP ^8.4, `kariricode/exception` ^2.2.1, and the interfaces of PSR-7, PSR-15,
+PHP ^8.4, `kariricode/exception` ^2.2.2, and the interfaces of PSR-7, PSR-15,
 PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
 later. Any PSR-17 factory builds the responses; the tests use nyholm/psr7.
 
@@ -266,7 +266,7 @@ client ── Idempotency-Key: "…" ──▶ IdempotencyMiddleware (PSR-15) �
                                    Idempotency ── claim / complete / release ──▶ IdempotencyStore
                                                                                   ├─ RedisStore (Lua, every node)
                                                                                   └─ InMemoryStore (one process)
-kariricode/exception ^2.2.1   family bases · IDEM 5500–5599
+kariricode/exception ^2.2.2   family bases · IDEM 5500–5599
 ```
 
 In the kariricode/framework pipeline the middleware goes after

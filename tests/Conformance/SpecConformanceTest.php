@@ -534,7 +534,7 @@ final class SpecConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['php' => '^8.4', 'kariricode/exception' => '^2.2.1', 'psr/clock' => '^1.0', 'psr/http-factory' => '^1.1', 'psr/http-message' => '^2.0', 'psr/http-server-handler' => '^1.0', 'psr/http-server-middleware' => '^1.0'],
+            ['php' => '^8.4', 'kariricode/exception' => '^2.2.2', 'psr/clock' => '^1.0', 'psr/http-factory' => '^1.1', 'psr/http-message' => '^2.0', 'psr/http-server-handler' => '^1.0', 'psr/http-server-middleware' => '^1.0'],
             self::at($composer, 'require'),
             'Spec §31: the families of kariricode/exception and the interfaces of PSR-7, PSR-15, PSR-17 and PSR-20 (ADR-001, ADR-004)',
         );

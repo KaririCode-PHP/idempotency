@@ -31,7 +31,7 @@
     },
     "require": {
         "php": "^8.4",
-        "kariricode/exception": "^2.2.1",
+        "kariricode/exception": "^2.2.2",
         "psr/clock": "^1.0",
         "psr/http-factory": "^1.1",
         "psr/http-message": "^2.0",
