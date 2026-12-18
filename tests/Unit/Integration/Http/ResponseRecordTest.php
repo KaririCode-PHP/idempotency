@@ -97,16 +97,37 @@ final class ResponseRecordTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function notJson(): iterable
+    {
+        yield 'cut short' => ['{'];
+        yield 'nested deeper than a response, refused by the parser' => ['{"status":200,"reason":"","headers":[["X",[["eA=="]]]],"body":""}'];
+    }
+
     #[Test]
-    public function aPayloadThatIsNoJsonKeepsTheParserFailure(): void
+    #[DataProvider('notJson')]
+    public function aPayloadTheParserRefusesKeepsItsFailure(string $payload): void
     {
         $factory = new Psr17Factory();
 
         try {
-            ResponseRecord::response('{', $factory, $factory);
-            self::fail('a payload that is no JSON is refused');
+            ResponseRecord::response($payload, $factory, $factory);
+            self::fail('a payload that is no JSON of a response is refused');
         } catch (CorruptRecordException $error) {
             self::assertInstanceOf(\JsonException::class, $error->getPrevious());
+        }
+    }
+
+    #[Test]
+    public function aFieldNamedByDigitsAndTheEdgeStatusesAreReplayed(): void
+    {
+        $factory = new Psr17Factory();
+
+        foreach ([100, 599] as $status) {
+            $response = $factory->createResponse($status)->withHeader('123', 'digits');
+            $again = ResponseRecord::response(ResponseRecord::payload($response, ''), $factory, $factory);
+
+            self::assertSame([$status, ['123' => ['digits']]], [$again->getStatusCode(), $again->getHeaders()]);
         }
     }
 }

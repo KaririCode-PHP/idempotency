@@ -82,18 +82,18 @@ final class RedisStoreTest extends TestCase
 
         self::assertNull($store->claim('k', $pending, lockSeconds: 30));
         self::assertEquals($pending, $store->claim('k', new Entry('ffffffffffffffffffffffffffffffff', 'other'), lockSeconds: 30));
-        self::assertTrue($store->complete('k', $pending->completedWith("\xFFcreated"), ttlSeconds: 60));
+        self::assertTrue($store->complete('k', $pending->completedWith("\xFFcreated"), ttlSeconds: 3_600));
         self::assertEquals($pending->completedWith("\xFFcreated"), $store->claim('k', $pending, lockSeconds: 30));
-        self::assertEqualsWithDelta(60_000, $this->redis->pttl($this->prefix . 'k'), 1_000, 'the time to live of the completed key');
+        self::assertMilliseconds(3_600, $this->redis->pttl($this->prefix . 'k'));
     }
 
     #[Test]
     public function aPendingKeyIsLockedForItsLock(): void
     {
         $store = new RedisStore($this->redis, $this->prefix);
-        $store->claim('k', new Entry(self::TOKEN, 'f'), lockSeconds: 30);
+        $store->claim('k', new Entry(self::TOKEN, 'f'), lockSeconds: 600);
 
-        self::assertEqualsWithDelta(30_000, $this->redis->pttl($this->prefix . 'k'), 1_000);
+        self::assertMilliseconds(600, $this->redis->pttl($this->prefix . 'k'));
     }
 
     #[Test]
@@ -135,8 +135,50 @@ final class RedisStoreTest extends TestCase
         $this->redis->script('flush');
 
         self::assertNull($store->claim('k', new Entry(self::TOKEN, 'f'), lockSeconds: 30));
+        self::assertNull($this->redis->getLastError(), 'the NOSCRIPT error is cleared');
         $this->redis->script('flush');
         self::assertTrue($store->release('k', new Entry(self::TOKEN, 'f')));
+        self::assertNull($this->redis->getLastError());
+    }
+
+    #[Test]
+    public function anOldErrorOfTheConnectionDoesNotRunAScriptTwice(): void
+    {
+        $store = new RedisStore($this->redis, $this->prefix);
+        $store->claim('warm', new Entry(self::TOKEN, 'f'), lockSeconds: 30);
+        $this->redis->evalSha(sha1: sha1('return "never loaded"'), args: [], num_keys: 0);
+        self::assertStringStartsWith('NOSCRIPT', (string) $this->redis->getLastError());
+
+        self::assertNull($store->claim('k', new Entry(self::TOKEN, 'f'), lockSeconds: 30), 'the script ran once and claimed the key');
+    }
+
+    /** @return iterable<string, array{string, mixed}> */
+    public static function repliesOfNoScript(): iterable
+    {
+        yield 'claim answers 0' => ['claim', 0];
+        yield 'claim answers a list' => ['claim', ['a']];
+        yield 'claim answers a float' => ['claim', 1.5];
+        yield 'complete answers 2' => ['complete', 2];
+        yield 'complete answers text' => ['complete', '1'];
+        yield 'release answers -1' => ['release', -1];
+    }
+
+    #[Test]
+    #[DataProvider('repliesOfNoScript')]
+    public function aReplyNoScriptReturnsMakesTheStoreUnavailable(string $step, mixed $reply): void
+    {
+        $redis = $this->createStub(Redis::class);
+        $redis->method('evalSha')->willReturn($reply);
+        $store = new RedisStore($redis, $this->prefix);
+        $entry = new Entry(self::TOKEN, 'f');
+
+        $this->expectExceptionObject(StoreUnavailableException::malformedReply());
+
+        match ($step) {
+            'claim' => $store->claim('k', $entry, lockSeconds: 30),
+            'complete' => $store->complete('k', $entry->completedWith('p'), ttlSeconds: 60),
+            default => $store->release('k', $entry),
+        };
     }
 
     #[Test]
@@ -196,6 +238,26 @@ final class RedisStoreTest extends TestCase
         }
     }
 
+
+    private static function assertMilliseconds(int $seconds, mixed $pttl): void
+    {
+        self::assertIsInt($pttl);
+        self::assertLessThanOrEqual($seconds * 1_000, $pttl, 'no longer than asked');
+        self::assertGreaterThan($seconds * 999, $pttl, 'no shorter than asked, but the time the test took');
+    }
+
+    #[Test]
+    public function theDefaultPrefixNamesTheKeysOfThePackage(): void
+    {
+        $key = 'k-' . bin2hex(random_bytes(6));
+
+        try {
+            self::assertNull((new RedisStore($this->redis))->claim($key, new Entry(self::TOKEN, 'f'), lockSeconds: 30));
+            self::assertSame(1, $this->redis->exists('idempotency:' . $key));
+        } finally {
+            $this->redis->del('idempotency:' . $key);
+        }
+    }
 
     /** @return iterable<string, array{string}> */
     public static function badPrefixes(): iterable

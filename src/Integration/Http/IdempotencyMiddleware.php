@@ -217,7 +217,7 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
     /** An RFC 9457 problem, with a Link to the page that documents the keys when there is one. */
     private function problem(int $status, string $detail): ResponseInterface
     {
-        $problem = json_encode(['type' => 'about:blank', 'title' => self::TITLES[$status] ?? '', 'status' => $status, 'detail' => $detail], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $problem = json_encode(['type' => 'about:blank', 'title' => self::TITLES[$status] ?? '', 'status' => $status, 'detail' => $detail], JSON_THROW_ON_ERROR);
         $response = $this->responses->createResponse($status)
             ->withHeader('Content-Type', 'application/problem+json')
             ->withHeader('Content-Language', 'en')

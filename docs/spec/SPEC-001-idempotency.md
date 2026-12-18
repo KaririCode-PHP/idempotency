@@ -1,0 +1,165 @@
+# SPEC-001 — kariricode/idempotency 1.0.0
+
+**Status:** Accepted
+**Date:** 2026-12-18
+**Specification:** KaririCode Specification 4.8.1, ARFA 1.3 level 1
+
+The normative behaviour of the package. "MUST" and "MUST NOT" are used as in
+RFC 2119; each rule names the test class that checks it.
+
+## 1. Scope
+
+The package runs a request that may be repeated once per key: it claims the
+key in an atomic store, replays the result of the request that ran, and
+refuses a key in flight or reused. It follows these editions:
+
+| Document | Edition | Used for |
+|---|---|---|
+| draft-ietf-httpapi-idempotency-key-header | -09, 21 November 2026 | the `Idempotency-Key` field, its rules and its errors |
+| RFC 9651, Structured Field Values | September 2024 | the syntax of the field |
+| RFC 9457, Problem Details | July 2023 | the bodies of 400, 409 and 422 |
+| RFC 9110, HTTP Semantics | June 2022 | methods, statuses, hop-by-hop fields |
+| RFC 3986 §2.3, RFC 9562 §4 | | the characters of a key, a UUID |
+
+The draft is a working group document of the IETF, not yet an RFC. The
+package keeps no state of its own but in `InMemoryStore`, and sends no
+response but the three answers of §5.
+
+## 2. Types
+
+| Type | Tier | Role |
+|---|---|---|
+| `Core\Idempotency` | `@api` | claims a key, completes or abandons the claim |
+| `Contract\IdempotencyStore` | `@api` | the port of the keys: claim, complete, release |
+| `Core\Store\InMemoryStore`, `RedisStore` | `@api` | the keys of one process; the keys of every node, in Redis |
+| `Core\Store\EntryCodec` | `@internal` | an entry as the text Redis keeps |
+| `Core\SystemClock` | `@internal` | the time of the machine, for the memory store |
+| `ValueObject\KeyFormat`, `IdempotencyKey` | `@api` | the format an API publishes; a key checked against it |
+| `ValueObject\Entry`, `Claim` | `@api` | what a key holds; what begin() found |
+| `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched |
+| `Integration\Http\IdempotencyMiddleware` | `@api` | the field at the PSR-15 edge |
+| `Integration\Http\KeyField`, `ResponseRecord` | `@internal` | the parser of the field; a response as a payload |
+| `Exception\IdempotencyCode`, `IdempotencyException` and 5 final exceptions | `@api` | §7 |
+
+Every class is `final readonly` but the exceptions and `InMemoryStore`,
+whose state is what it is for (ADR-002); nothing holds static state
+(SpecConformanceTest).
+
+## 3. Claims
+
+- A key format MUST take from `minLength` to `maxLength` characters of
+  `A–Z a–z 0–9 - . _ ~`, 16 to 255 by default, with 1 <= `minLength` <=
+  `maxLength` <= 255; `KeyFormat::uuid()` takes a UUID in its text form, in
+  either letter case, and nothing else. An `IdempotencyKey` out of its
+  format MUST be refused with 5500 (KeyFormatTest).
+- `Idempotency` MUST take a time to live of 1 second to 30 days and a lock
+  of 1 second to a day, at most the time to live; 86400 and 60 by default
+  (IdempotencyTest).
+- `begin($key, $fingerprint, $scope)` MUST claim the key with a pending
+  entry whose token is 32 hexadecimal digits from `random_bytes()`, and
+  answer: Acquired when nothing held the key; Mismatched when the entry that
+  holds it has another fingerprint, before anything else; Outstanding when
+  that entry is pending; Replayed, with its payload, when it is completed
+  (IdempotencyTest).
+- The store MUST see the key as the SHA-256 of the scope, a NUL and the
+  key, so keys of different scopes never meet (IdempotencyTest).
+- `complete()` MUST keep the payload for the time to live and `abandon()`
+  MUST release the key, both only for an Acquired claim, refused with 5520
+  otherwise; each returns false when the lock ran out and another claim
+  holds the key, which keeps it (IdempotencyTest).
+
+## 4. Stores
+
+- `claim()` MUST, in one atomic step, return the entry that holds the key,
+  or write the pending entry with the lock and return null; `complete()`
+  and `release()` MUST change the key only while it holds the pending entry
+  of the same token (InMemoryStoreTest, RedisStoreTest).
+- `InMemoryStore` MUST expire a pending entry when its lock ends and a
+  completed one when its time to live ends, by its PSR-20 clock to the
+  microsecond, and sweep the expired entries when it reaches 1024 entries
+  and each time it doubles from there (InMemoryStoreTest).
+- `RedisStore` MUST run each step as one Lua script over one key under its
+  prefix, 1 to 64 printable ASCII characters without spaces,
+  `idempotency:` by default; run it with EVALSHA and again with EVAL on
+  NOSCRIPT; let Redis expire the keys with `PX`; and fail with 5540 when the
+  connection fails, Redis refuses the command or the reply is of another
+  kind (RedisStoreTest).
+- An entry MUST be kept as JSON of a version, the token, and the
+  fingerprint and payload in base64; the same entry MUST give the same
+  text; text of another shape MUST be refused with 5541 (EntryCodecTest).
+
+## 5. The HTTP edge
+
+- `IdempotencyMiddleware` MUST guard the methods it is given, a list of one
+  or more tokens, POST and PATCH by default, compared case sensitively; a
+  request of another method runs as it is (IdempotencyMiddlewareTest).
+- The field MUST be read as an Item Structured Field: spaces around a
+  String, its escapes, and parameters with any bare item as their value,
+  ignored. Anything else, values joined by a comma among them, is no key
+  (KeyFieldTest).
+- A guarded request without the field MUST be answered 400 when the field
+  is required, the default, and run as it is otherwise; a field that is no
+  key of the format, 400; a key held by a request in flight, 409; a key used
+  with another fingerprint, 422; a key whose request completed, the kept
+  response, without running the handler (IdempotencyMiddlewareTest).
+- The three answers MUST be `application/problem+json` with
+  `Content-Language: en`, type `about:blank`, the title RFC 9110 gives the
+  status, the status, and the rule as `detail`; with
+  `Link: <documentation>; rel="describedby"` when the middleware is given an
+  absolute http(s) URI of the page that documents the keys
+  (IdempotencyMiddlewareTest).
+- The default fingerprint MUST be the SHA-256 of the method, the path, the
+  query, the Content-Type and the body, joined by line feeds; a closure of
+  the request and its body MAY replace it. The scope is a closure of the
+  request (IdempotencyMiddlewareTest).
+- A response below 500 MUST be kept, but 408, 409, 425 and 429; any other
+  response and an exception of the handler MUST release the key. A failure
+  of the store while the key is released MUST be chained to the handler's
+  failure, which goes on (IdempotencyMiddlewareTest).
+- A kept response MUST be replayed with its status, reason phrase, fields
+  and body byte for byte, but `Connection`, `Date`, `Keep-Alive`,
+  `Proxy-Connection`, `Set-Cookie`, `TE`, `Trailer`, `Transfer-Encoding` and
+  `Upgrade`; a payload of another shape MUST be refused with 5541
+  (ResponseRecordTest).
+
+## 6. Known limits
+
+- **The lock.** A request that runs longer than the lock of its key can run
+  twice, when a retry claims the key after the lock ends.
+- **Half-done work.** A handler that fails after part of its work releases
+  the key, and the retry runs the request again: the work must be
+  transactional.
+- **Memory.** The body of a guarded request and of its response are read
+  whole; a kept response stays in the store for the time to live of its key.
+- **The memory store** keeps the keys of one process: workers or nodes that
+  do not share it run a retry again.
+- **The field.** A key holds only the characters of its format, so a String
+  with a quote or a backslash, which RFC 9651 allows, is never a key.
+- **Problem types.** The answers use `about:blank`; a type per answer is the
+  application's, through the error page it documents.
+
+## 7. Errors
+
+Codes of block 5500–5599, prefix IDEM, as CODE-BLOCKS.md of
+kariricode/exception registers them; see the table in the README and
+[ADR-004](../adr/ADR-004-exceptions-and-the-idem-code-block.md). Each code
+has its own final class, built only by its named constructors, one per rule,
+which take no text: 5500 `InvalidKeyException` (Protocol), 5520
+`ClaimNotAcquiredException` (Configuration), 5540
+`StoreUnavailableException` and 5541 `CorruptRecordException` (Runtime),
+5570 `InvalidSettingException` (Configuration). A message names the rule and
+never repeats a value it was given; the cause of a failure of the store is
+its previous exception (NamedConstructorsTest, ExceptionShapeTest,
+CodeBlockRegistryTest).
+
+## 8. Conformance
+
+SpecConformanceTest checks src/ against Specification 4.8.1: one type per
+file in its namespace, tiers, `final readonly` but the listed deviation, no
+static state, typed constants, backed enums only with an outside contract
+(E-003), patterns anchored with `\z`, named arguments in calls of three or
+more, exceptions built by named constructors on a family base, imports where
+they belong (no HTTP outside `Integration/Http`), the five comment criteria,
+ADR and SPEC references, and the pinned supply chain. The lane
+`idempotency-http` keeps the speed of the request path within 1% of its
+baseline (§13.4, [ADR-005](../adr/ADR-005-instruction-lane.md)).

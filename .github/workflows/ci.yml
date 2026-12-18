@@ -1,0 +1,143 @@
+# KaririCode Specification 4.8.1 gates (§29.1, §32) through KaririCode Devkit
+# with the root configs (CONTRIBUTING.md). The integration suite runs
+# RedisStore against a Redis service, pinned by digest. Actions are pinned by
+# commit SHA, with the release they resolve to in a comment; kcode is pinned
+# by version and SHA-256, and devkit.lock pins the tools it installs.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KCODE_VERSION: 1.9.0
+  KCODE_SHA256: a60e91f4e53086d371afae19967cfca9de83092665de304c2cfe7f8d24176d4b
+
+jobs:
+  gates:
+    name: Gates (PHP 8.4, Redis 7.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499 # 7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      COMPOSER_ROOT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev-main' }}
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.4'
+          extensions: redis
+          coverage: pcov
+          tools: none
+
+      - name: Validate composer.json and the committed lock file
+        run: composer validate --strict
+
+      - name: Install the runtime and nyholm/psr7, from composer.lock
+        run: composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
+
+      - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
+        run: |
+          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
+          echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
+          sudo install -m 0755 kcode.phar /usr/local/bin/kcode
+
+      - name: Install the toolchain pinned in devkit.php
+        run: kcode init
+      - name: The configuration the KaririCode Specification asks for (§29.1)
+        run: kcode --no-docker spec:check
+      - name: The assurance profiles of devkit.php (kcode assure --plan)
+        run: kcode --no-docker assure --plan
+      - name: The PHP examples of the README and docs/ (§17.3)
+        run: kcode --no-docker docs:examples:run
+      - name: Documentation structure, local links and anchors (README standard)
+        run: |
+          mkdir -p build/docs
+          for check in verify lint references; do
+            kcode --no-docker "docs:$check" > "build/docs/$check.json" || { cat "build/docs/$check.json"; exit 1; }
+          done
+
+      - name: Style, PHPStan max, Psalm 1, complexity, loop audit, the suites, mutation
+        run: composer check
+
+      - name: Known vulnerabilities and secret scan
+        run: composer security
+
+      - name: SBOM (CycloneDX 1.5)
+        run: composer sbom
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  lowest:
+    name: Tests (PHP 8.5, lowest dependencies, Redis 5.0, the documented minimum)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:5.0.14-alpine@sha256:1a3c609295332f1ce603948142a132656c92a08149d7096e203058533c415b8c # 5.0.14-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.5'
+          extensions: redis
+          coverage: none
+          tools: none
+
+      - name: Resolve the lowest versions the constraints allow
+        run: composer update --prefer-lowest --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
+
+      - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
+        run: |
+          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
+          echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
+          sudo install -m 0755 kcode.phar /usr/local/bin/kcode
+
+      - name: Install the toolchain pinned in devkit.php
+        run: kcode init
+
+      - name: The suites
+        run: composer test
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0

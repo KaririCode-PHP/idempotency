@@ -68,12 +68,20 @@ final class EntryCodecTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function notJson(): iterable
+    {
+        yield 'cut short' => ['{'];
+        yield 'nested deeper than an entry, refused by the parser' => ['{"v":1,"token":"' . self::TOKEN . '","fingerprint":["f"],"payload":null}'];
+    }
+
     #[Test]
-    public function aRecordThatIsNoJsonKeepsTheParserFailure(): void
+    #[DataProvider('notJson')]
+    public function aRecordTheParserRefusesKeepsItsFailure(string $record): void
     {
         try {
-            EntryCodec::decode('{');
-            self::fail('a record that is no JSON is refused');
+            EntryCodec::decode($record);
+            self::fail('a record that is no JSON of an entry is refused');
         } catch (CorruptRecordException $error) {
             self::assertInstanceOf(\JsonException::class, $error->getPrevious());
         }

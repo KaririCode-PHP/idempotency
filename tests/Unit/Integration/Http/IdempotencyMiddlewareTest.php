@@ -363,6 +363,62 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    public function byDefaultPostAndPatchAreGuardedAndTheFieldIsRequired(): void
+    {
+        $middleware = new IdempotencyMiddleware(
+            idempotency: new Idempotency(new InMemoryStore()),
+            scope: static fn(): string => '',
+            responses: $this->factory,
+            streams: $this->factory,
+        );
+        $handler = $this->handler();
+
+        self::assertSame(400, $middleware->process($this->factory->createServerRequest('POST', '/orders'), $handler)->getStatusCode());
+        self::assertSame(400, $middleware->process($this->factory->createServerRequest('PATCH', '/orders/7'), $handler)->getStatusCode());
+        self::assertSame(201, $middleware->process($this->factory->createServerRequest('PUT', '/orders/7'), $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
+    #[Test]
+    public function aResponseThatIsNotKeptReleasesTheKeyAndCompletesNothing(): void
+    {
+        $store = new class implements IdempotencyStore {
+            /** @var list<string> */
+            public array $steps = [];
+
+            #[Override]
+            public function claim(string $key, Entry $pending, int $lockSeconds): ?Entry
+            {
+                $this->steps[] = 'claim';
+
+                return null;
+            }
+
+            #[Override]
+            public function complete(string $key, Entry $completed, int $ttlSeconds): bool
+            {
+                $this->steps[] = 'complete';
+
+                return true;
+            }
+
+            #[Override]
+            public function release(string $key, Entry $pending): bool
+            {
+                $this->steps[] = 'release';
+
+                return true;
+            }
+        };
+        $middleware = $this->middleware(idempotency: new Idempotency($store));
+
+        $middleware->process($this->post('{}'), $this->handler(fn(): ResponseInterface => $this->factory->createResponse(503)));
+        $middleware->process($this->post('{}'), $this->handler());
+
+        self::assertSame(['claim', 'release', 'claim', 'complete'], $store->steps);
+    }
+
+    #[Test]
     public function otherMethodsMayBeGuarded(): void
     {
         $handler = $this->handler();

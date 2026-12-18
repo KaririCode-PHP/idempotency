@@ -51,6 +51,6 @@ final readonly class KeyField
     /** The String the field holds, unescaped; null for anything else. */
     public static function parse(string $field): ?string
     {
-        return preg_match(self::ITEM, $field, $match) === 1 ? (string) preg_replace(self::ESCAPE, '$1', $match[1]) : null;
+        return preg_match(self::ITEM, $field, $match) === 1 ? preg_replace(self::ESCAPE, '$1', $match[1]) : null;
     }
 }
