@@ -70,7 +70,9 @@ node, and the core knows no HTTP, so a queue consumer uses it too.
 
 PHP ^8.4, `kariricode/exception` ^2.2.2, and the interfaces of PSR-7, PSR-15,
 PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
-later. Any PSR-17 factory builds the responses; the tests use nyholm/psr7.
+later. The core and middleware depend only on their contracts, not an HTTP
+implementation. The runnable example and tests use
+[KaririCode HTTP](https://github.com/KaririCode-PHP/http) as the PSR-17 implementation.
 
 ## Installation
 
@@ -80,23 +82,38 @@ composer require kariricode/idempotency
 
 ## Usage
 
-The middleware guards POST and PATCH. The first request with a key runs;
-the request that repeats it gets the kept response; another request with the
-same key gets 422.
+Install KaririCode HTTP alongside Idempotency to run this example in a new
+project:
+
+```bash
+composer require kariricode/idempotency kariricode/http:^6.1
+```
+
+Save the PHP below as `orders.php` and run `php orders.php`. The middleware
+guards POST and PATCH. The same request and key replay the first response;
+the same key with a different request returns 422. The in-memory store and
+fixed client scope are for this single-process exercise.
 
 ```php
+<?php
+
+use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
 use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
-use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
-$psr17 = new Psr17Factory();
+if (!class_exists(HttpFactory::class)) {
+    require_once __DIR__ . '/vendor/autoload.php';
+}
+
+$psr17 = new HttpFactory();
 $middleware = new IdempotencyMiddleware(
     idempotency: new Idempotency(new InMemoryStore()),
-    scope: static fn(ServerRequestInterface $request): string => $request->getHeaderLine('X-Client'),
+    scope: static fn(ServerRequestInterface $request): string => 'demo-client',
     responses: $psr17,
     streams: $psr17,
     documentation: 'https://developer.example.com/idempotency',
@@ -105,7 +122,7 @@ $middleware = new IdempotencyMiddleware(
 $createOrder = new class ($psr17) implements RequestHandlerInterface {
     public int $orders = 0;
 
-    public function __construct(private readonly Psr17Factory $psr17) {}
+    public function __construct(private readonly ResponseFactoryInterface $psr17) {}
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
@@ -115,8 +132,7 @@ $createOrder = new class ($psr17) implements RequestHandlerInterface {
     }
 };
 
-$post = static fn(string $body): ServerRequestInterface => $psr17->createServerRequest('POST', '/orders')
-    ->withHeader('X-Client', 'ana')
+$post = static fn(string $body): ServerRequestInterface => $psr17->createServerRequest('POST', 'https://example.test/orders')
     ->withHeader('Idempotency-Key', '"8e03978e-40d5-43e8-bc93-6894a57f9324"')
     ->withBody($psr17->createStream($body));
 
@@ -125,6 +141,10 @@ echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine
 echo $middleware->process($post('{"total":99}'), $createOrder)->getStatusCode(), "\n";               // 422
 echo $createOrder->orders, "\n";                                                                     // 1
 ```
+
+In an application, resolve the scope from the authenticated principal or
+tenant set by trusted middleware, not a client-supplied header. Use a shared
+atomic store when requests may reach different workers or application nodes.
 
 The 422 is a problem detail with a Link to the documentation:
 
@@ -310,8 +330,8 @@ try {
 ## Conformance
 
 This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
-ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record,
-measured on the CI run of the revision, is
+ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). The v1.0.0 release
+quality record is
 [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
 
 | Standard | Declared in `composer.json` |
@@ -341,7 +361,7 @@ within a major version; `@internal` ones may change.
 ## Development
 
 ```bash
-composer install   # the runtime and nyholm/psr7, from composer.lock
+composer install   # the runtime and KaririCode HTTP fixture, from composer.lock
 kcode init         # the toolchain pinned in devkit.php, into .kcode/
 composer check     # style, PHPStan max, Psalm 1, complexity, loop audit, the suites, mutation
 ```

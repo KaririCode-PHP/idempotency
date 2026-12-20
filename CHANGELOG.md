@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Use `kariricode/http` to exercise the PSR-17 boundary in tests, examples and
+  the request workload. Keep the runtime dependencies and public PSR contracts
+  unchanged. Document a runnable installation and an authenticated scope.
+
 ## [1.0.0] — 2026-12-18
 
 The first release: the `Idempotency-Key` field of

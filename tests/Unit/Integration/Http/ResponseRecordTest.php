@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Idempotency\Tests\Unit\Integration\Http;
 
+use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Exception\CorruptRecordException;
 use KaririCode\Idempotency\Exception\IdempotencyCode;
 use KaririCode\Idempotency\Integration\Http\ResponseRecord;
-use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -20,7 +20,7 @@ final class ResponseRecordTest extends TestCase
     #[Test]
     public function aResponseIsReplayedByteForByte(): void
     {
-        $factory = new Psr17Factory();
+        $factory = new HttpFactory();
         $body = "\x00\xC3( binary \n body";
         $response = $factory->createResponse(201, 'Created Here')
             ->withHeader('Location', '/orders/7')
@@ -39,7 +39,7 @@ final class ResponseRecordTest extends TestCase
     #[Test]
     public function fieldsOfOneConnectionOrSessionAreNotReplayed(): void
     {
-        $factory = new Psr17Factory();
+        $factory = new HttpFactory();
         $response = $factory->createResponse(200)
             ->withHeader('Connection', 'close')
             ->withHeader('Date', 'Fri, 18 Dec 2026 12:00:00 GMT')
@@ -86,7 +86,7 @@ final class ResponseRecordTest extends TestCase
     #[DataProvider('notResponses')]
     public function aPayloadThisCodecDidNotWriteIsCorrupt(string $payload): void
     {
-        $factory = new Psr17Factory();
+        $factory = new HttpFactory();
 
         try {
             ResponseRecord::response($payload, $factory, $factory);
@@ -108,7 +108,7 @@ final class ResponseRecordTest extends TestCase
     #[DataProvider('notJson')]
     public function aPayloadTheParserRefusesKeepsItsFailure(string $payload): void
     {
-        $factory = new Psr17Factory();
+        $factory = new HttpFactory();
 
         try {
             ResponseRecord::response($payload, $factory, $factory);
@@ -121,7 +121,7 @@ final class ResponseRecordTest extends TestCase
     #[Test]
     public function aFieldNamedByDigitsAndTheEdgeStatusesAreReplayed(): void
     {
-        $factory = new Psr17Factory();
+        $factory = new HttpFactory();
 
         foreach ([100, 599] as $status) {
             $response = $factory->createResponse($status)->withHeader('123', 'digits');

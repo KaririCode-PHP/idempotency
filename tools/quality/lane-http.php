@@ -16,10 +16,10 @@ declare(strict_types=1);
 
 namespace KaririCode\Idempotency\Tools\Quality;
 
+use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
 use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
-use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -32,11 +32,11 @@ gc_disable();
 
 const LANE_REQUESTS = 100;
 
-$factory = new Psr17Factory();
+$factory = new HttpFactory();
 $handler = new class ($factory) implements RequestHandlerInterface {
     public int $calls = 0;
 
-    public function __construct(private readonly Psr17Factory $factory) {}
+    public function __construct(private readonly HttpFactory $factory) {}
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {

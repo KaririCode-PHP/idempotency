@@ -3,11 +3,11 @@
     "php_version": "8.4.29",
     "lanes": {
         "idempotency-http/jit": {
-            "instructions": 33476312,
+            "instructions": 24212957,
             "ratio": null
         },
         "idempotency-http/opcache": {
-            "instructions": 19228382,
+            "instructions": 18424049,
             "ratio": null
         }
     }

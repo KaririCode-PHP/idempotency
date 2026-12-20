@@ -538,9 +538,9 @@ final class SpecConformanceTest extends TestCase
             self::at($composer, 'require'),
             'Spec §31: the families of kariricode/exception and the interfaces of PSR-7, PSR-15, PSR-17 and PSR-20 (ADR-001, ADR-004)',
         );
-        // The PSR-7 implementation the edge is tested with, never a QA tool:
+        // The KaririCode implementation used to test the PSR edge, never a QA tool:
         // the toolchain comes from devkit.php.
-        self::assertSame(['nyholm/psr7' => '^1.8.2'], self::at($composer, 'require-dev'));
+        self::assertSame(['kariricode/http' => '^6.1.0'], self::at($composer, 'require-dev'));
         self::assertSame(['ext-redis'], array_keys((array) self::at($composer, 'suggest')));
         self::assertSame(
             ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 1], 'spec' => '4.8.1', 'error-code-range' => 'IDEM 5500–5599'],

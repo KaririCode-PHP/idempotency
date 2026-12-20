@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Idempotency\Tests\Unit\Integration\Http;
 
 use Closure;
+use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Contract\IdempotencyStore;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
@@ -19,7 +20,6 @@ use KaririCode\Idempotency\ValueObject\Entry;
 use KaririCode\Idempotency\ValueObject\IdempotencyKey;
 use KaririCode\Idempotency\ValueObject\KeyFormat;
 use LogicException;
-use Nyholm\Psr7\Factory\Psr17Factory;
 use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -45,12 +45,12 @@ final class IdempotencyMiddlewareTest extends TestCase
 {
     private const string KEY = '"8e03978e-40d5-43e8-bc93-6894a57f9324"';
 
-    private Psr17Factory $factory;
+    private HttpFactory $factory;
 
     #[Override]
     protected function setUp(): void
     {
-        $this->factory = new Psr17Factory();
+        $this->factory = new HttpFactory();
     }
 
     #[Test]
