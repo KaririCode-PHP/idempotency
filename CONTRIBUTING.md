@@ -3,7 +3,7 @@
 ## Gates
 
 ```bash
-composer install     # from composer.lock: kariricode/exception, the PSR interfaces, and nyholm/psr7 for the tests
+composer install     # from composer.lock: runtime contracts and KaririCode HTTP for the tests
 kcode init           # install the toolchain pinned in devkit.php into .kcode/
 composer check       # cs-check, phpstan (max), psalm (1), complexity, perf-audit, the suites, mutation
 composer security    # audit of the runtime and the toolchain, secret scan

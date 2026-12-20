@@ -19,6 +19,8 @@ wall clock cannot do on shared runners.
   `InMemoryStore`, 50 with a new key, which run the handler and keep a 201
   with a JSON body, and 50 that repeat one of them and are replayed. The
   workload checks its own totals, so a lane that stops doing the work fails.
+  The PSR-17 factory is supplied by KaririCode HTTP. Counts taken before the
+  factory change are historical and cannot be used to compare this workload.
 - `devkit.php` declares it in the opcache and JIT modes with a tolerance of
   1%; `tools/quality/devkit-instructions.json` holds the baseline, recorded
   on PHP 8.4.29. `composer perf-cachegrind` runs it where Valgrind is.

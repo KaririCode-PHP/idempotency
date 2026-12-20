@@ -89,3 +89,20 @@ Open, not scored (E-006):
 |---|---|
 | Signed tag for the release (§32.2) | author |
 | The package on Packagist, so that `composer require kariricode/idempotency` resolves | author |
+
+## Development follow-up: KaririCode HTTP
+
+The request workload now uses `KaririCode\Http\Core\Factory\HttpFactory`.
+This changes the measured HTTP implementation, not the Idempotency runtime API.
+A same-environment comparison on PHP 8.4.29, Valgrind 3.24.0 and DevKit 1.9.0
+kept the same 100-request workload and devkit configuration. The control used
+the lock at `1bffcf0` (Nyholm 1.8.3); the candidate used KaririCode HTTP 6.1.1.
+
+| Mode | Control instructions | Candidate instructions | Change |
+|---|---:|---:|---:|
+| OPcache | 19,366,239 | 18,421,973 | -4.88% |
+| JIT | 33,577,742 | 24,212,448 | -27.89% |
+
+These are instructions per steady pass, not elapsed latency or an ORM/Redis
+benchmark. All four measurements had zero GC runs. The existing 1% tolerance
+is unchanged. The release report above remains historical.
