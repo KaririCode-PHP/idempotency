@@ -1,5 +1,18 @@
 # Security Policy
 
+## Policy boundaries
+
+This policy covers official KaririCode releases and this repository's
+published material. An upstream flaw is in scope even if first found in a
+downstream application. Use synthetic data in reports; do not send credentials,
+customer data, or production dumps.
+
+Application teams review their integrations and operate their own deployments.
+This policy does not offer incident response for third-party systems, a fixed
+service level, or any additional warranty. It does not change the applicable
+license, separate written agreements, or rights and obligations under
+applicable law. This policy is not permission to test any system.
+
 ## Supported versions
 
 | Version | Supported |
@@ -10,7 +23,7 @@
 
 Report it privately through GitHub's
 [security advisories](https://github.com/KaririCode-PHP/idempotency/security/advisories/new),
-or by e-mail to walmir.silva@kariricode.org. Please do not open a public
+or by e-mail to [security@kariricode.org](mailto:security@kariricode.org). Please do not open a public
 issue.
 
 ## Threat model
