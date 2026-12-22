@@ -300,8 +300,9 @@ $paid = 'payment 41';                                         // what the provid
 assert(new Idempotency(new PdoStore($pdo))->complete($recovered, $paid));
 ```
 
-`abandon()` instead lets the request run again: only when it did not run and
-will not. The claim that `begin()` gives a repeated request settles nothing
+`abandon()` instead lets the request run again: only with proof that it did not
+run and will not, from the system that has the effect. The end of its lock is no
+such proof. The claim that `begin()` gives a repeated request settles nothing
 ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
 
 Another store implements
@@ -362,7 +363,7 @@ with their reasons.
 | `src/Enum` | 1 | `Outcome` |
 | `src/Integration/Http` | 3 | `IdempotencyMiddleware`, and the `KeyField` parser and `ResponseRecord` codec (`@internal`) |
 | `src/Exception` | 8 | `IdempotencyCode`, `IdempotencyException` and six final exceptions, one per code |
-| `tests` | 21 | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
+| `tests` | 23 | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
 
 Details: [docs/README.md](docs/README.md). Working on the package:
 [CONTRIBUTING.md](CONTRIBUTING.md). Security policy:

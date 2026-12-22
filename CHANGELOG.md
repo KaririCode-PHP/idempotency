@@ -19,6 +19,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `IdempotencyMiddleware` takes a `transaction`: what the handler wrote commits
   with its key and its response, and a response that is not kept rolls all of
   it back. It is required over `PdoStore`, and refused over the other stores.
+  When the rollback fails, that failure goes on instead of the response.
 - `Outcome::Expired` and `Outcome::Interrupted`: the request ran and its result
   is no longer kept, or it was cut off and nobody knows whether it ran. Only
   `PdoStore` answers them. A `match` over `Outcome` without a default needs

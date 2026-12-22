@@ -98,13 +98,14 @@ whose state is what it is for (ADR-002); nothing holds static state
   no effect commits without its key. A second transaction with the key MUST
   wait for the first or fail with 5540, never run beside it (PdoStoreTest).
 - `transactional()` MUST commit what returns, roll back what throws, and fail
-  with 5540 when the transaction does not begin or does not commit
-  (PdoStoreTest).
+  with 5540 when the transaction does not begin, does not commit or does not
+  roll back, with the first failure as the last cause (PdoStoreTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
   MUST come back without its result once the time to live ends, and a pending
   one that was committed MUST come back interrupted once its lock ends,
   whatever time passed. Another process MUST be able to recover and settle it
-  after the first one was killed. `eraseExpiredResults()` MUST erase only the
+  after the first one was killed. The end of a lock MUST NOT be taken as proof
+  that the effect did not happen. `eraseExpiredResults()` MUST erase only the
   payloads whose time ended (PdoStoreTest).
 - `PdoStore` MUST accept PostgreSQL, MySQL, MariaDB and SQLite, and a table
   named with 1 to 63 letters, digits or `_`, the first not a digit; refuse
@@ -145,7 +146,8 @@ whose state is what it is for (ADR-002); nothing holds static state
 - Given a transaction, the middleware MUST run the exchange in it, and MUST
   NOT delete the key: a response that is not kept and a failure roll back what
   the handler wrote together with its key, and the client still gets that
-  response. A commit that fails, a key that the handler lost and a transaction
+  response. A response that is not kept MUST NOT leave when its transaction did
+  not roll back. A commit that fails, a key that the handler lost and a transaction
   that did not run the request MUST NOT be answered as a success. A write that
   the application commits by itself MUST commit with its key. A transaction
   without a `TransactionalStore`, and the reverse, MUST be refused with 5570
