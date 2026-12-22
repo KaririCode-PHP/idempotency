@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace KaririCode\Idempotency\Core;
 
 use KaririCode\Idempotency\Contract\IdempotencyStore;
+use KaririCode\Idempotency\Contract\TransactionalStore;
+use KaririCode\Idempotency\Enum\Outcome;
 use KaririCode\Idempotency\Exception\ClaimNotAcquiredException;
 use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
@@ -27,7 +29,9 @@ use KaririCode\Idempotency\ValueObject\IdempotencyKey;
  *
  * Preconditions: 1 <= lockSeconds <= ttlSeconds; ttlSeconds is at most 30
  * days and lockSeconds at most a day. A request that runs longer than the
- * lock can run twice: the lock is the longest the operation takes.
+ * lock can run twice: the lock is the longest the operation takes. Over
+ * PdoStore neither time makes a key new: the first ends the result alone, and
+ * after the second a request without a result waits for recover().
  *
  * Thread-safety: immutable; safe to share as far as the store is.
  *
@@ -40,7 +44,7 @@ use KaririCode\Idempotency\ValueObject\IdempotencyKey;
  *     if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $handle($body)); }
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.2–§2.6;
- * ARFA 1.3 P4; ADR-001, ADR-002; SPEC-001 §3.
+ * ARFA 1.3 P4; ADR-001, ADR-002, ADR-006; SPEC-001 §3.
  *
  * @api
  */
@@ -70,6 +74,15 @@ final readonly class Idempotency
     }
 
     /**
+     * Whether a key commits with the effect it guards, so that who runs the
+     * effect runs it in the transaction of the store.
+     */
+    public function isTransactional(): bool
+    {
+        return $this->store instanceof TransactionalStore;
+    }
+
+    /**
      * Claims $key in $scope for a request with $fingerprint. Another
      * fingerprint under the key is Mismatched before anything else, as the
      * draft refuses a key reused with another payload whatever became of
@@ -80,22 +93,49 @@ final readonly class Idempotency
     public function begin(IdempotencyKey $key, string $fingerprint, string $scope = ''): Claim
     {
         $pending = new Entry(token: bin2hex(random_bytes(16)), fingerprint: $fingerprint);
-        $found = $this->store->claim(key: self::address(key: $key, scope: $scope), pending: $pending, lockSeconds: $this->lockSeconds);
+        $held = $this->store->claim(key: self::address(key: $key, scope: $scope), pending: $pending, lockSeconds: $this->lockSeconds);
 
-        return match (true) {
-            $found === null => Claim::acquired(key: $key, scope: $scope, entry: $pending),
-            !hash_equals($found->fingerprint, $fingerprint) => Claim::mismatched(key: $key, scope: $scope),
-            $found->payload === null => Claim::outstanding(key: $key, scope: $scope),
-            default => Claim::replayed(key: $key, scope: $scope, payload: $found->payload),
-        };
+        return $held === null
+            ? Claim::acquired(key: $key, scope: $scope, entry: $pending)
+            : self::found(key: $key, scope: $scope, fingerprint: $fingerprint, held: $held);
     }
 
     /**
-     * Keeps $payload under the key of an acquired claim, for the requests
-     * that repeat it; false when the lock ran out and another claim holds
-     * the key, which keeps it.
+     * Finds a request that was cut off, in any process and after any restart:
+     * it takes the key and the request, and nothing that the first process had
+     * in memory. An Interrupted claim from here can be settled, once the
+     * application knows what happened: complete() it with the result, or
+     * abandon() it when the request did not run and will not. Any other
+     * outcome says why there is nothing to settle, and null that nothing holds
+     * the key. It claims nothing, runs nothing and gives nothing back.
      *
-     * @throws IdempotencyException 5520 for a claim that was not acquired, 5540 for a store that could not be reached
+     * @throws IdempotencyException 5540 for a store that could not be reached, 5541 for an entry that does not read, 5570 for a store that keeps no request that was cut off
+     *
+     * @phpstan-impure
+     */
+    public function recover(IdempotencyKey $key, string $fingerprint, string $scope = ''): ?Claim
+    {
+        if (!$this->store instanceof TransactionalStore) {
+            throw InvalidSettingException::storeNotRecoverable();
+        }
+
+        $held = $this->store->held(self::address(key: $key, scope: $scope));
+
+        if ($held === null) {
+            return null;
+        }
+
+        $claim = self::found(key: $key, scope: $scope, fingerprint: $fingerprint, held: $held);
+
+        return $claim->outcome === Outcome::Interrupted ? Claim::recovered(key: $key, scope: $scope, entry: $held) : $claim;
+    }
+
+    /**
+     * Keeps $payload under the key of an acquired or recovered claim, for the
+     * requests that repeat it; false when the key is no longer held by that
+     * claim: the lock ran out and another one has it, or it was settled.
+     *
+     * @throws IdempotencyException 5520 for a claim that was neither acquired nor recovered, 5540 for a store that could not be reached
      */
     public function complete(Claim $claim, string $payload): bool
     {
@@ -105,16 +145,28 @@ final readonly class Idempotency
     }
 
     /**
-     * Gives the key of an acquired claim back, so the request can run
-     * again; false when the lock ran out and another claim holds the key.
+     * Gives the key of an acquired or recovered claim back, so the request can
+     * run again; false when the key is no longer held by that claim.
      *
-     * @throws IdempotencyException 5520 for a claim that was not acquired, 5540 for a store that could not be reached
+     * @throws IdempotencyException 5520 for a claim that was neither acquired nor recovered, 5521 inside a transaction of PdoStore, 5540 for a store that could not be reached
      */
     public function abandon(Claim $claim): bool
     {
         $entry = $claim->entry ?? throw ClaimNotAcquiredException::notAcquired();
 
         return $this->store->release(key: self::address(key: $claim->key, scope: $claim->scope), pending: $entry);
+    }
+
+    /** What the entry that holds the key means for a request with $fingerprint. */
+    private static function found(IdempotencyKey $key, string $scope, string $fingerprint, Entry $held): Claim
+    {
+        return match (true) {
+            !hash_equals($held->fingerprint, $fingerprint) => Claim::mismatched(key: $key, scope: $scope),
+            $held->resultExpired => Claim::expired(key: $key, scope: $scope),
+            $held->lockExpired => Claim::interrupted(key: $key, scope: $scope),
+            $held->payload === null => Claim::outstanding(key: $key, scope: $scope),
+            default => Claim::replayed(key: $key, scope: $scope, payload: $held->payload),
+        };
     }
 
     /** Where the store keeps a key: the scope and the key, which holds no NUL, hashed so neither reaches the store. */

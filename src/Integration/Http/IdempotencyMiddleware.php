@@ -9,6 +9,7 @@ use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Enum\Outcome;
 use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
+use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use KaririCode\Idempotency\ValueObject\Claim;
 use KaririCode\Idempotency\ValueObject\IdempotencyKey;
 use KaririCode\Idempotency\ValueObject\KeyFormat;
@@ -33,9 +34,10 @@ use Throwable;
  * that response again without running. A request without the field is
  * answered 400 when the field is required, and runs as it is otherwise; a
  * field that is no String of the key format, 400; a key in use by a
- * request still in flight, 409; a key used with another request, 422. The
- * answers are RFC 9457 problem details in English, with a Link to the page
- * that documents the keys when there is one.
+ * request still in flight, that was cut off, or whose response is no longer
+ * kept, 409; a key used with another request, 422. The answers are RFC 9457
+ * problem details in English, with a Link to the page that documents the keys
+ * when there is one.
  *
  * The scope keeps the keys of one client apart from another's: give the
  * authenticated principal or the tenant, so a client never receives a
@@ -44,11 +46,14 @@ use Throwable;
  * application gives its own. A response below 500 is kept, except 408,
  * 409, 425 and 429, which ask the client to try again; any other response,
  * and an exception of the handler, gives the key back, so a retry runs the
- * request again.
+ * request again. Given a transaction, the middleware runs the whole exchange
+ * in it: the write, its key and its response commit together, and a response
+ * that is not kept rolls all of them back.
  *
  * Preconditions: runs after authentication when the scope reads the
- * principal; the handler's work is transactional, since a request whose
- * handler fails runs again on a retry; methods are tokens, compared case
+ * principal; it is given a transaction exactly when its store is in one, as
+ * PdoStore is; over another store the handler's work is transactional, since a
+ * request whose handler fails runs again on a retry; methods are tokens, compared case
  * sensitively; the documentation page is an absolute http(s) URI.
  *
  * Thread-safety: immutable; safe to share as far as the store is.
@@ -67,8 +72,8 @@ use Throwable;
  *     );
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2, §5;
- * RFC 9457; RFC 9110 §9.2.2, §15.5.10, §15.5.21; PSR-15; ADR-003;
- * SPEC-001 §5.
+ * RFC 9457; RFC 9110 §9.2.2, §15.5.10, §15.5.21; PSR-15; ADR-003,
+ * ADR-006; SPEC-001 §5.
  *
  * @api
  */
@@ -93,8 +98,9 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
      * @param Closure(ServerRequestInterface): string                 $scope       the space of the keys, such as the authenticated principal
      * @param list<string>                                            $methods     the methods the middleware guards
      * @param (Closure(ServerRequestInterface, string): string)|null $fingerprint the fingerprint of a request and its body
+     * @param (Closure(Closure(): ResponseInterface): mixed)|null    $transaction runs a request in the transaction of its key, which commits when the closure returns and rolls back when it throws, as PdoStore::transactional() does
      *
-     * @throws IdempotencyException 5570 for methods that are not tokens, or a documentation page that is not an absolute URI
+     * @throws IdempotencyException 5570 for methods that are not tokens, a documentation page that is not an absolute URI, or a transaction without a store in it, or the reverse
      */
     public function __construct(
         private Idempotency $idempotency,
@@ -106,6 +112,7 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
         private bool $required = true,
         private ?string $documentation = null,
         private ?Closure $fingerprint = null,
+        private ?Closure $transaction = null,
     ) {
         if (!self::tokens($methods)) {
             throw InvalidSettingException::methodsNotTokens();
@@ -113,6 +120,10 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
 
         if ($documentation !== null && preg_match(self::DOCUMENTATION, $documentation) !== 1) {
             throw InvalidSettingException::documentationNotAbsolute();
+        }
+
+        if ($idempotency->isTransactional() !== ($transaction !== null)) {
+            throw $transaction === null ? InvalidSettingException::transactionMissing() : InvalidSettingException::transactionWithoutStore();
         }
     }
 
@@ -132,9 +143,44 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
 
         $value = KeyField::parse($request->getHeaderLine(self::FIELD));
 
-        return $value !== null && $this->format->accepts($value)
-            ? $this->guard(key: new IdempotencyKey($value, $this->format), request: $request, handler: $handler)
-            : $this->problem(status: 400, detail: $this->malformed());
+        if ($value === null || !$this->format->accepts($value)) {
+            return $this->problem(status: 400, detail: $this->malformed());
+        }
+
+        $key = new IdempotencyKey($value, $this->format);
+
+        return $this->transaction === null
+            ? $this->guard(key: $key, request: $request, handler: $handler)
+            : self::together($this->transaction, fn(): ResponseInterface => $this->guard(key: $key, request: $request, handler: $handler));
+    }
+
+    /**
+     * What the request wrote commits with its key and its response. A response
+     * that is not kept rolls all of it back, and still goes to the client. The
+     * key is never deleted here, so whatever the transaction does, no write
+     * commits without it.
+     *
+     * @param Closure(Closure(): ResponseInterface): mixed $transaction
+     * @param Closure(): ResponseInterface                 $exchange
+     */
+    private static function together(Closure $transaction, Closure $exchange): ResponseInterface
+    {
+        $notKept = TransactionBoundaryException::responseNotKept();
+        $response = null;
+
+        try {
+            $transaction(static function () use ($exchange, $notKept, &$response): ResponseInterface {
+                $response = $exchange();
+
+                return self::isKept($response) ? $response : throw $notKept;
+            });
+        } catch (TransactionBoundaryException $boundary) {
+            if ($boundary !== $notKept) {
+                throw $boundary;
+            }
+        }
+
+        return $response instanceof ResponseInterface ? $response : throw TransactionBoundaryException::notRun();
     }
 
     /** Claims the key, then runs, replays or refuses the request by what the claim found. */
@@ -149,6 +195,8 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
             Outcome::Replayed => ResponseRecord::response(payload: (string) $claim->payload, responses: $this->responses, streams: $this->streams),
             Outcome::Outstanding => $this->problem(status: 409, detail: 'A request is outstanding for this Idempotency-Key: retry once it completes.'),
             Outcome::Mismatched => $this->problem(status: 422, detail: 'Idempotency-Key is already used by another request: send this one with a new key.'),
+            Outcome::Expired => $this->problem(status: 409, detail: 'The request of this Idempotency-Key already ran, and its response is no longer kept: it does not run again.'),
+            Outcome::Interrupted => $this->problem(status: 409, detail: 'The request of this Idempotency-Key was cut off, and nobody knows yet whether it ran: it does not run again until that is settled.'),
         };
     }
 
@@ -164,24 +212,41 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
             $response = $handler->handle($request);
         } catch (Throwable $failure) {
             try {
-                $this->idempotency->abandon($claim);
+                $this->giveBack($claim);
             } finally {
                 throw $failure;
             }
         }
 
-        $status = $response->getStatusCode();
-
-        if ($status >= 500 || in_array(needle: $status, haystack: self::TRANSIENT, strict: true)) {
-            $this->idempotency->abandon($claim);
+        if (!self::isKept($response)) {
+            $this->giveBack($claim);
 
             return $response;
         }
 
         $body = (string) $response->getBody();
-        $this->idempotency->complete($claim, ResponseRecord::payload($response, $body));
+        $kept = $this->idempotency->complete($claim, ResponseRecord::payload($response, $body));
+
+        if (!$kept && $this->transaction !== null) {
+            throw TransactionBoundaryException::keyLost();
+        }
 
         return $response->withBody($this->streams->createStream($body));
+    }
+
+    /** Frees the key for the next request. In a transaction the rollback does it, with all that this one wrote. */
+    private function giveBack(Claim $claim): void
+    {
+        if ($this->transaction === null) {
+            $this->idempotency->abandon($claim);
+        }
+    }
+
+    private static function isKept(ResponseInterface $response): bool
+    {
+        $status = $response->getStatusCode();
+
+        return $status < 500 && !in_array(needle: $status, haystack: self::TRANSIENT, strict: true);
     }
 
     /**

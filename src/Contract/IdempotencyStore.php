@@ -19,7 +19,8 @@ use KaririCode\Idempotency\ValueObject\Entry;
  * step; complete() and release() change the key only while it still holds
  * the pending entry of the same token. A pending entry expires after its
  * lock, so a node that died gives its keys back; a completed one after its
- * time to live.
+ * time to live. A TransactionalStore gives neither back: after its lock it
+ * returns an interrupted entry, and after its time to live one without result.
  *
  * Preconditions: keys are the hashes Idempotency derives, at most 64
  * characters; seconds are 1 or more.
@@ -35,7 +36,7 @@ use KaririCode\Idempotency\ValueObject\Entry;
  *     $store->complete($key, $pending->completedWith($payload), ttlSeconds: 86400);
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.3, §2.6;
- * ASVS 5.0 V15.4.2; ADR-002.
+ * ASVS 5.0 V15.4.2; ADR-002, ADR-006.
  *
  * @api
  */

@@ -96,7 +96,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(21, self::types(), 'src/ holds the 21 types of SPEC-001 §2');
+        self::assertCount(24, self::types(), 'src/ holds the 24 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -398,7 +398,7 @@ final class SpecConformanceTest extends TestCase
 
         sort($exceptions);
         self::assertSame([
-            'ClaimNotAcquiredException', 'CorruptRecordException', 'InvalidKeyException', 'InvalidSettingException', 'StoreUnavailableException',
+            'ClaimNotAcquiredException', 'CorruptRecordException', 'InvalidKeyException', 'InvalidSettingException', 'StoreUnavailableException', 'TransactionBoundaryException',
         ], $exceptions, 'one final class per code (ADR-004)');
     }
 
@@ -516,7 +516,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = self::glob('/docs/adr/ADR-[0-9][0-9][0-9]-*.md');
-        self::assertCount(5, $adrs);
+        self::assertCount(6, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -541,7 +541,7 @@ final class SpecConformanceTest extends TestCase
         // The KaririCode implementation used to test the PSR edge, never a QA tool:
         // the toolchain comes from devkit.php.
         self::assertSame(['kariricode/http' => '^6.1.0'], self::at($composer, 'require-dev'));
-        self::assertSame(['ext-redis'], array_keys((array) self::at($composer, 'suggest')));
+        self::assertSame(['ext-pdo', 'ext-redis'], array_keys((array) self::at($composer, 'suggest')));
         self::assertSame(
             ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 1], 'spec' => '4.8.1', 'error-code-range' => 'IDEM 5500–5599'],
             self::at($composer, 'extra', 'kariricode'),

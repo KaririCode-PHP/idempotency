@@ -6,6 +6,26 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Core\Store\PdoStore` keeps the keys in the database of the application, in
+  the transaction of the effect: the claim, the effect and the result commit
+  together or not at all. Time ends the result and never the key, and
+  `eraseExpiredResults()` erases the results whose time ended. It runs on
+  PostgreSQL, MySQL, MariaDB and SQLite (ADR-006).
+- `Idempotency::recover()` and `Contract\TransactionalStore`: any process can
+  find a request that was cut off, with its key and the request alone, and
+  settle it. Time does not free its key.
+- `IdempotencyMiddleware` takes a `transaction`: what the handler wrote commits
+  with its key and its response, and a response that is not kept rolls all of
+  it back. It is required over `PdoStore`, and refused over the other stores.
+- `Outcome::Expired` and `Outcome::Interrupted`: the request ran and its result
+  is no longer kept, or it was cut off and nobody knows whether it ran. Only
+  `PdoStore` answers them. A `match` over `Outcome` without a default needs
+  both cases. The middleware answers 409.
+- `TransactionBoundaryException` (5521), for a claim outside a transaction and a
+  key given back inside one.
+
 ### Changed
 
 - Use `kariricode/http` to exercise the PSR-17 boundary in tests, examples and

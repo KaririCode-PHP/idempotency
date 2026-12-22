@@ -75,4 +75,29 @@ final class InvalidSettingException extends ConfigurationException implements Id
     {
         return new self('The prefix of the Redis keys is 1 to 64 printable ASCII characters without spaces.');
     }
+
+    public static function tableOutOfRules(): self
+    {
+        return new self('The table of the keys is named with 1 to 63 letters, digits or "_", the first not a digit.');
+    }
+
+    public static function driverNotSupported(): self
+    {
+        return new self('PdoStore keeps its keys in PostgreSQL, MySQL, MariaDB or SQLite.');
+    }
+
+    public static function transactionMissing(): self
+    {
+        return new self('The store keeps a key in the transaction of its request: give the middleware that transaction.');
+    }
+
+    public static function transactionWithoutStore(): self
+    {
+        return new self('A transaction rolls back no key of a store outside its database: give the middleware a store such as PdoStore, or no transaction.');
+    }
+
+    public static function storeNotRecoverable(): self
+    {
+        return new self('recover() needs a store that keeps a request that was cut off, such as PdoStore; this one gives its key back.');
+    }
 }
