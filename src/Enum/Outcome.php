@@ -11,9 +11,11 @@ namespace KaririCode\Idempotency\Enum;
 /**
  * What Idempotency::begin() found under a key: nothing, so the request
  * runs (Acquired); the result of the same request, to send again
- * (Replayed); the same request still in flight (Outstanding); or the key
- * used by a request with another fingerprint (Mismatched). Over HTTP the
- * last two are 409 and 422.
+ * (Replayed); the same request without a result, still in flight or cut off
+ * (Outstanding); the key used by a request with another fingerprint
+ * (Mismatched); or the same request, which ran and whose result is no longer
+ * kept (Expired). Only Acquired runs anything. Over HTTP Outstanding and
+ * Expired are 409 and Mismatched is 422.
  *
  * Preconditions: none.
  *
@@ -26,7 +28,7 @@ namespace KaririCode\Idempotency\Enum;
  *     if ($claim->outcome === Outcome::Replayed) { return $claim->payload; }
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.6, §2.7;
- * ADR-001.
+ * ADR-001, ADR-006.
  *
  * @api
  */
@@ -36,4 +38,5 @@ enum Outcome
     case Replayed;
     case Outstanding;
     case Mismatched;
+    case Expired;
 }

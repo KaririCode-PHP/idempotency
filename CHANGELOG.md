@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Core\Store\PdoStore` keeps the keys in the database of the application, in
+  the transaction of the effect: the claim, the effect and the result commit
+  together or not at all. Time ends the result and never the key, and
+  `eraseExpiredResults()` erases the results whose time ended. It runs on
+  PostgreSQL, MySQL, MariaDB and SQLite (ADR-006).
+- `Outcome::Expired` and `Claim::expired()`: the request ran, and its result is
+  no longer kept. Only `PdoStore` answers it. A `match` over `Outcome` without
+  a default needs the case. The middleware answers 409.
+- `TransactionRequiredException` (5521), for a claim outside a transaction.
+
 ### Changed
 
 - Use `kariricode/http` to exercise the PSR-17 boundary in tests, examples and

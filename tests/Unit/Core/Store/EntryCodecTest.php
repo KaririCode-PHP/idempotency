@@ -22,6 +22,15 @@ final class EntryCodecTest extends TestCase
     private const string TOKEN = '0123456789abcdef0123456789abcdef';
 
     #[Test]
+    public function theColumnsOfATableAreAnEntry(): void
+    {
+        $token = '0123456789abcdef0123456789abcdef';
+
+        self::assertEquals(new Entry($token, "\x00f", "\xFFp"), EntryCodec::ofColumns(token: $token, fingerprint: base64_encode("\x00f"), payload: base64_encode("\xFFp")));
+        self::assertEquals(new Entry($token, 'f'), EntryCodec::ofColumns(token: $token, fingerprint: base64_encode('f'), payload: null));
+    }
+
+    #[Test]
     public function anEntryReadsBackAsItWasWrittenWhateverItsBytes(): void
     {
         $pending = new Entry(self::TOKEN, "\xFF\x00 fingerprint");

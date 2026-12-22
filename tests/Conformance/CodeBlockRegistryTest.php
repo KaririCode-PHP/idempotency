@@ -55,6 +55,6 @@ final class CodeBlockRegistryTest extends TestCase
             self::assertCount(1, $inRange, $case->name . ' sits in a documented range');
         }
 
-        self::assertCount(5, IdempotencyCode::cases());
+        self::assertCount(6, IdempotencyCode::cases());
     }
 }

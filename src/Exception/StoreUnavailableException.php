@@ -52,6 +52,16 @@ final class StoreUnavailableException extends RuntimeException implements Idempo
         return new self('The store of idempotency keys could not be reached.', $previous);
     }
 
+    public static function statementFailed(Throwable $previous): self
+    {
+        return new self('The database of the idempotency keys failed a statement.', $previous);
+    }
+
+    public static function keyVanished(): self
+    {
+        return new self('The database neither kept a key nor showed what holds it: send the request again.');
+    }
+
     public static function commandRejected(): self
     {
         return new self('The store of idempotency keys refused a command.');

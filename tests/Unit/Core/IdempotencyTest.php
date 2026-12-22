@@ -64,6 +64,21 @@ final class IdempotencyTest extends TestCase
     }
 
     #[Test]
+    public function aRequestWhoseResultExpiredDoesNotRunAgain(): void
+    {
+        $store = self::createStub(IdempotencyStore::class);
+        $store->method('claim')->willReturn(new Entry('0123456789abcdef0123456789abcdef', 'order 7', 'gone')->withoutResult());
+        $idempotency = new Idempotency($store);
+        $key = new IdempotencyKey(self::KEY);
+
+        $expired = $idempotency->begin($key, 'order 7', scope: 'client a');
+
+        self::assertSame([Outcome::Expired, null, null], [$expired->outcome, $expired->entry, $expired->payload]);
+        self::assertSame([$key, 'client a'], [$expired->key, $expired->scope]);
+        self::assertSame(Outcome::Mismatched, $idempotency->begin($key, 'order 8')->outcome, 'another request is refused as such');
+    }
+
+    #[Test]
     public function aKeyUsedWithAnotherFingerprintIsMismatchedWhateverBecameOfTheFirstRequest(): void
     {
         $key = new IdempotencyKey(self::KEY);

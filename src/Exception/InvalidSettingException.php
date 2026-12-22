@@ -75,4 +75,14 @@ final class InvalidSettingException extends ConfigurationException implements Id
     {
         return new self('The prefix of the Redis keys is 1 to 64 printable ASCII characters without spaces.');
     }
+
+    public static function tableOutOfRules(): self
+    {
+        return new self('The table of the keys is named with 1 to 63 letters, digits or "_", the first not a digit.');
+    }
+
+    public static function driverNotSupported(): self
+    {
+        return new self('PdoStore keeps its keys in PostgreSQL, MySQL, MariaDB or SQLite.');
+    }
 }

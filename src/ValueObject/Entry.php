@@ -38,6 +38,7 @@ final readonly class Entry
         public string $token,
         public string $fingerprint,
         public ?string $payload = null,
+        public bool $resultExpired = false,
     ) {}
 
     /** The entry of the claim once its request has produced $payload. */
@@ -50,5 +51,11 @@ final readonly class Entry
     public function pending(): self
     {
         return new self(token: $this->token, fingerprint: $this->fingerprint);
+    }
+
+    /** The entry once its result is no longer kept: the request ran, and does not run again. */
+    public function withoutResult(): self
+    {
+        return new self(token: $this->token, fingerprint: $this->fingerprint, resultExpired: true);
     }
 }

@@ -1,6 +1,7 @@
 # KaririCode Specification 4.8.1 gates (§29.1, §32) through KaririCode Devkit
 # with the root configs (CONTRIBUTING.md). The integration suite runs
-# RedisStore against a Redis service, pinned by digest. Actions are pinned by
+# RedisStore against a Redis service and PdoStore against PostgreSQL, MySQL and
+# MariaDB, all pinned by digest. Actions are pinned by
 # commit SHA, with the release they resolve to in a comment; kcode is pinned
 # by version and SHA-256, and devkit.lock pins the tools it installs.
 name: CI
@@ -33,10 +34,30 @@ jobs:
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 # 17-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: idempotency
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+      mysql:
+        image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac # 8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: idempotency
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       COMPOSER_ROOT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev-main' }}
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: 6379
+      IDEMPOTENCY_PGSQL: 'pgsql:host=127.0.0.1;port=5432;dbname=idempotency'
+      IDEMPOTENCY_PGSQL_USER: postgres
+      IDEMPOTENCY_MYSQL: 'mysql:host=127.0.0.1;port=3306;dbname=idempotency'
+      IDEMPOTENCY_MYSQL_USER: root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +66,7 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
           php-version: '8.4'
-          extensions: redis
+          extensions: redis, pdo_sqlite, pdo_pgsql, pdo_mysql
           coverage: pcov
           tools: none
 
@@ -100,9 +121,29 @@ jobs:
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: idempotency
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+      mysql:
+        image: mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7 # 10.11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: idempotency
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: 6379
+      IDEMPOTENCY_PGSQL: 'pgsql:host=127.0.0.1;port=5432;dbname=idempotency'
+      IDEMPOTENCY_PGSQL_USER: postgres
+      IDEMPOTENCY_MYSQL: 'mysql:host=127.0.0.1;port=3306;dbname=idempotency'
+      IDEMPOTENCY_MYSQL_USER: root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,7 +152,7 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
           php-version: '8.5'
-          extensions: redis
+          extensions: redis, pdo_sqlite, pdo_pgsql, pdo_mysql
           coverage: none
           tools: none
 

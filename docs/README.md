@@ -16,11 +16,13 @@ Where each decision about `kariricode/idempotency` 1.0.0 is written down, and ho
    └──────────────────────────────┬───────────────────────────────┘
                                   ▼
    Idempotency: begin → Acquired | Replayed | Outstanding | Mismatched   ADR-001
+                       | Expired                                       ADR-006
        │ complete(payload) · abandon()
        ▼
    IdempotencyStore: claim · complete · release, each atomic          ADR-002
        ├─ RedisStore: one Lua script over one key, every node
-       └─ InMemoryStore: the keys of one process
+       ├─ InMemoryStore: the keys of one process
+       └─ PdoStore: the transaction of the effect; time ends no key    ADR-006
    answers: 400 · 409 · 422 as RFC 9457, the rest replayed or run      ADR-003
    errors → IdempotencyException: one final class per code, [IDEM_55xx] ADR-004
 ```
@@ -34,6 +36,7 @@ Where each decision about `kariricode/idempotency` 1.0.0 is written down, and ho
 | [ADR-003](adr/ADR-003-the-http-edge.md) | How the field is read, what the middleware answers, and which responses are kept |
 | [ADR-004](adr/ADR-004-exceptions-and-the-idem-code-block.md) | Which family each exception belongs to, and how the IDEM block is laid out |
 | [ADR-005](adr/ADR-005-instruction-lane.md) | How the speed of the request path is kept, with an instruction lane |
+| [ADR-006](adr/ADR-006-a-store-in-the-transaction-of-the-effect.md) | How a key commits with its effect, and why time ends the result and never the key |
 | [SPEC-001](spec/SPEC-001-idempotency.md) | Normative behaviour: the types, the claims, the stores, the HTTP edge and the known limits |
 | [QD-V480](quality/QD-V480-COMPLIANCE.md) | Specification 4.8.1 gate evidence, with its status |
 | [SECURITY](../SECURITY.md) | How to report a vulnerability; the threat model and the ASVS map |

@@ -163,6 +163,20 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame('<https://developer.example.com/idempotency>; rel="describedby"', $response->getHeaderLine('Link'));
     }
 
+    #[Test]
+    public function aKeyWhoseResponseIsNoLongerKeptIsRefusedWith409AndRunsNothing(): void
+    {
+        $body = '{"total":120.5}';
+        $store = self::createStub(IdempotencyStore::class);
+        $store->method('claim')->willReturnCallback(static fn(string $key, Entry $pending): Entry => $pending->withoutResult());
+        $handler = $this->handler();
+
+        $response = $this->middleware(idempotency: new Idempotency($store))->process($this->post($body), $handler);
+
+        self::assertSame(0, $handler->calls);
+        self::assertProblem($response, 409, 'Conflict', 'The request of this Idempotency-Key already ran, and its response is no longer kept: it does not run again.');
+    }
+
     /** @return iterable<string, array{Closure(ServerRequestInterface): ServerRequestInterface}> */
     public static function otherRequests(): iterable
     {

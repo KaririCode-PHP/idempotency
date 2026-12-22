@@ -63,6 +63,21 @@ final readonly class EntryCodec
         }
     }
 
+    /**
+     * The entry of the columns a table keeps: the token, and the
+     * fingerprint and the payload in base64.
+     *
+     * @throws IdempotencyException 5541 for columns that are not those of an entry
+     */
+    public static function ofColumns(mixed $token, mixed $fingerprint, mixed $payload): Entry
+    {
+        return new Entry(
+            token: self::token($token),
+            fingerprint: self::bytes($fingerprint) ?? throw CorruptRecordException::notAnEntry(),
+            payload: self::bytes($payload),
+        );
+    }
+
     /** @throws IdempotencyException 5541 for something else than the members of an entry */
     private static function entry(mixed $data): Entry
     {
@@ -70,11 +85,7 @@ final readonly class EntryCodec
             throw CorruptRecordException::notAnEntry();
         }
 
-        return new Entry(
-            token: self::token($data['token'] ?? null),
-            fingerprint: self::bytes($data['fingerprint'] ?? null) ?? throw CorruptRecordException::notAnEntry(),
-            payload: self::bytes($data['payload'] ?? null),
-        );
+        return self::ofColumns(token: $data['token'] ?? null, fingerprint: $data['fingerprint'] ?? null, payload: $data['payload'] ?? null);
     }
 
     /** @throws IdempotencyException 5541 for something else than 32 hexadecimal digits */

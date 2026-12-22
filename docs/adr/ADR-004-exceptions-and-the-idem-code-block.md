@@ -26,6 +26,7 @@ kariricode/http's ProblemDetails.
   |---|---|---|
   | 5500 | `InvalidKeyException` | Protocol: the client fixes the key |
   | 5520 | `ClaimNotAcquiredException` | Configuration: the code that drives the claim is wrong |
+  | 5521 | `TransactionRequiredException` | Configuration: the code claims in a database without a transaction (ADR-006) |
   | 5540 | `StoreUnavailableException` | Runtime: the store did not answer, or answered wrong |
   | 5541 | `CorruptRecordException` | Runtime: a record another program or version wrote |
   | 5570 | `InvalidSettingException` | Configuration: a setting out of its rules |

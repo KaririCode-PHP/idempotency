@@ -42,6 +42,7 @@
         "kariricode/http": "^6.1.0"
     },
     "suggest": {
+        "ext-pdo": "PdoStore: PostgreSQL, MySQL, MariaDB or SQLite 3.24 or later, for a key that commits with the effect it guards",
         "ext-redis": "RedisStore: phpredis >= 6.0 and Redis >= 5.0, for a store that every node of the application shares"
     },
     "autoload": {

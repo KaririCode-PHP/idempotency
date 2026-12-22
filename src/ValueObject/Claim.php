@@ -66,4 +66,10 @@ final readonly class Claim
     {
         return new self(outcome: Outcome::Mismatched, key: $key, scope: $scope, entry: null, payload: null);
     }
+
+    /** The same request ran before, and what it produced is no longer kept. */
+    public static function expired(IdempotencyKey $key, string $scope): self
+    {
+        return new self(outcome: Outcome::Expired, key: $key, scope: $scope, entry: null, payload: null);
+    }
 }

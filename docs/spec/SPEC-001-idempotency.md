@@ -32,14 +32,15 @@ response but the three answers of §5.
 | `Core\Idempotency` | `@api` | claims a key, completes or abandons the claim |
 | `Contract\IdempotencyStore` | `@api` | the port of the keys: claim, complete, release |
 | `Core\Store\InMemoryStore`, `RedisStore` | `@api` | the keys of one process; the keys of every node, in Redis |
-| `Core\Store\EntryCodec` | `@internal` | an entry as the text Redis keeps |
-| `Core\SystemClock` | `@internal` | the time of the machine, for the memory store |
+| `Core\Store\PdoStore` | `@api` | the keys in the database and the transaction of the effect |
+| `Core\Store\EntryCodec` | `@internal` | an entry as the text Redis keeps, or of the columns of a table |
+| `Core\SystemClock` | `@internal` | the time of the machine, for the stores |
 | `ValueObject\KeyFormat`, `IdempotencyKey` | `@api` | the format an API publishes; a key checked against it |
 | `ValueObject\Entry`, `Claim` | `@api` | what a key holds; what begin() found |
-| `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched |
+| `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched, Expired |
 | `Integration\Http\IdempotencyMiddleware` | `@api` | the field at the PSR-15 edge |
 | `Integration\Http\KeyField`, `ResponseRecord` | `@internal` | the parser of the field; a response as a payload |
-| `Exception\IdempotencyCode`, `IdempotencyException` and 5 final exceptions | `@api` | §7 |
+| `Exception\IdempotencyCode`, `IdempotencyException` and 6 final exceptions | `@api` | §7 |
 
 Every class is `final readonly` but the exceptions and `InMemoryStore`,
 whose state is what it is for (ADR-002); nothing holds static state
@@ -58,9 +59,10 @@ whose state is what it is for (ADR-002); nothing holds static state
 - `begin($key, $fingerprint, $scope)` MUST claim the key with a pending
   entry whose token is 32 hexadecimal digits from `random_bytes()`, and
   answer: Acquired when nothing held the key; Mismatched when the entry that
-  holds it has another fingerprint, before anything else; Outstanding when
-  that entry is pending; Replayed, with its payload, when it is completed
-  (IdempotencyTest).
+  holds it has another fingerprint, before anything else; Expired when that
+  entry is completed and its result is no longer kept; Outstanding when it
+  is pending; Replayed, with its payload, when it is completed. Only an
+  Acquired claim lets the request run (IdempotencyTest).
 - The store MUST see the key as the SHA-256 of the scope, a NUL and the
   key, so keys of different scopes never meet (IdempotencyTest).
 - `complete()` MUST keep the payload for the time to live and `abandon()`
@@ -84,6 +86,19 @@ whose state is what it is for (ADR-002); nothing holds static state
   NOSCRIPT; let Redis expire the keys with `PX`; and fail with 5540 when the
   connection fails, Redis refuses the command or the reply is of another
   kind (RedisStoreTest).
+- `PdoStore` MUST claim only inside a transaction that is open on its
+  connection, and refuse with 5521 outside one, so the claim, the effect and
+  the result commit together or not at all. A second transaction with the
+  key MUST wait for the first or fail with 5540, never run beside it
+  (PdoStoreTest).
+- `PdoStore` MUST NOT make a used key new because of time: a completed entry
+  MUST come back without its result once the time to live ends, whatever time
+  passed, and a pending one that was committed MUST stay until the
+  application completes or releases it. `eraseExpiredResults()` MUST erase
+  only the payloads whose time ended (PdoStoreTest).
+- `PdoStore` MUST accept PostgreSQL, MySQL, MariaDB and SQLite, and a table
+  named with 1 to 63 letters, digits or `_`, the first not a digit; refuse
+  others with 5570; and fail with 5540 when a statement fails (PdoStoreTest).
 - An entry MUST be kept as JSON of a version, the token, and the
   fingerprint and payload in base64; the same entry MUST give the same
   text; text of another shape MUST be refused with 5541 (EntryCodecTest).
@@ -99,10 +114,11 @@ whose state is what it is for (ADR-002); nothing holds static state
   (KeyFieldTest).
 - A guarded request without the field MUST be answered 400 when the field
   is required, the default, and run as it is otherwise; a field that is no
-  key of the format, 400; a key held by a request in flight, 409; a key used
-  with another fingerprint, 422; a key whose request completed, the kept
-  response, without running the handler (IdempotencyMiddlewareTest).
-- The three answers MUST be `application/problem+json` with
+  key of the format, 400; a key held by a request in flight, or whose
+  response is no longer kept, 409; a key used with another fingerprint, 422;
+  a key whose request completed, the kept response. None of them runs the
+  handler (IdempotencyMiddlewareTest).
+- These answers but the kept response MUST be `application/problem+json` with
   `Content-Language: en`, type `about:blank`, the title RFC 9110 gives the
   status, the status, and the rule as `detail`; with
   `Link: <documentation>; rel="describedby"` when the middleware is given an
@@ -124,8 +140,12 @@ whose state is what it is for (ADR-002); nothing holds static state
 
 ## 6. Known limits
 
-- **The lock.** A request that runs longer than the lock of its key can run
-  twice, when a retry claims the key after the lock ends.
+- **The lock and the time to live.** In `RedisStore` and `InMemoryStore` they
+  give a key back. A request that runs longer than its lock can run twice, and
+  so can one repeated after the time to live. In `PdoStore` neither happens.
+- **Effects outside the database.** `PdoStore` guards what commits in its
+  transaction. For another effect the claim is committed first, and a crash
+  leaves it Outstanding until the application settles it.
 - **Half-done work.** A handler that fails after part of its work releases
   the key, and the retry runs the request again: the work must be
   transactional.
@@ -145,7 +165,8 @@ kariricode/exception registers them; see the table in the README and
 [ADR-004](../adr/ADR-004-exceptions-and-the-idem-code-block.md). Each code
 has its own final class, built only by its named constructors, one per rule,
 which take no text: 5500 `InvalidKeyException` (Protocol), 5520
-`ClaimNotAcquiredException` (Configuration), 5540
+`ClaimNotAcquiredException` and 5521 `TransactionRequiredException`
+(Configuration), 5540
 `StoreUnavailableException` and 5541 `CorruptRecordException` (Runtime),
 5570 `InvalidSettingException` (Configuration). A message names the rule and
 never repeats a value it was given; the cause of a failure of the store is

@@ -165,6 +165,7 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
 | a new key | runs; its response is kept, unless it asks the client to try again |
 | a key whose request completed, the same fingerprint | the kept response, without running |
 | a key whose request is still in flight | 409 |
+| a key whose request ran and whose response `PdoStore` no longer keeps | 409 |
 | a key used with another fingerprint | 422 |
 
 ## Keys, scopes and fingerprints
@@ -213,7 +214,50 @@ $idempotency = new Idempotency(new RedisStore($redis, prefix: 'shop:idempotency:
 ```
 
 Each step is one Lua script over one key, which Redis Cluster routes; the
-connection must not use `OPT_SERIALIZER`. Another store implements
+connection must not use `OPT_SERIALIZER`.
+
+Both give a key back when its time ends, and then the same request runs again.
+When it must not, the key belongs in the database that the request changes.
+`PdoStore` claims it in the transaction of the effect:
+
+```php
+use KaririCode\Idempotency\Core\Idempotency;
+use KaririCode\Idempotency\Core\Store\PdoStore;
+use KaririCode\Idempotency\Enum\Outcome;
+use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+
+$pdo = new PDO('sqlite::memory:');
+$pdo->exec(PdoStore::createTable('sqlite'));                  // once, in a migration
+$pdo->exec('CREATE TABLE books (title VARCHAR(200))');
+
+$idempotency = new Idempotency(new PdoStore($pdo), ttlSeconds: 86400);
+$add = static function (string $title) use ($pdo, $idempotency): string {
+    $pdo->beginTransaction();
+    $claim = $idempotency->begin(new IdempotencyKey('8e03978e-40d5-43e8'), hash('sha256', $title), scope: 'tenant a');
+
+    if ($claim->outcome === Outcome::Acquired) {
+        $pdo->prepare('INSERT INTO books (title) VALUES (?)')->execute([$title]);
+        $idempotency->complete($claim, 'book 1');
+    }
+
+    $pdo->commit();                                           // the key, the book and the result, or none of them
+
+    return $claim->outcome->name;
+};
+
+assert($add('Iracema') === 'Acquired');
+assert($add('Iracema') === 'Replayed');                       // the result, and one book
+assert($add('Senhora') === 'Mismatched');
+```
+
+After the time to live the result is gone and the answer is `Expired`: the
+request ran, and does not run again. A claim that was committed without a
+result stays `Outstanding` until the application finds out what happened and
+calls `complete()` or `abandon()`. The effect must use the connection of the
+store; kariricode/orm takes the same `PDO`. `eraseExpiredResults()` erases the
+results whose time ended ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+
+Another store implements
 `Contract\IdempotencyStore`, with three atomic steps: `claim()`,
 `complete()` and `release()`.
 
@@ -264,14 +308,14 @@ with their reasons.
 
 | Path | Files | Role |
 |---|---|---|
-| `src/Core` | 2 | `Idempotency`, and the `SystemClock` of the memory store (`@internal`) |
-| `src/Core/Store` | 3 | `InMemoryStore`, `RedisStore`, and the `EntryCodec` Redis keeps entries with (`@internal`) |
+| `src/Core` | 2 | `Idempotency`, and the `SystemClock` of the stores (`@internal`) |
+| `src/Core/Store` | 4 | `InMemoryStore`, `RedisStore`, `PdoStore`, and the `EntryCodec` they read entries with (`@internal`) |
 | `src/Contract` | 1 | `IdempotencyStore`, the port of the keys |
 | `src/ValueObject` | 4 | `KeyFormat`, `IdempotencyKey`, `Entry`, `Claim` |
 | `src/Enum` | 1 | `Outcome` |
 | `src/Integration/Http` | 3 | `IdempotencyMiddleware`, and the `KeyField` parser and `ResponseRecord` codec (`@internal`) |
-| `src/Exception` | 7 | `IdempotencyCode`, `IdempotencyException` and five final exceptions, one per code |
-| `tests` | 17 | Unit, Integration (RedisStore against Redis), Conformance, Support |
+| `src/Exception` | 8 | `IdempotencyCode`, `IdempotencyException` and six final exceptions, one per code |
+| `tests` | 18 | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
 
 Details: [docs/README.md](docs/README.md). Working on the package:
 [CONTRIBUTING.md](CONTRIBUTING.md). Security policy:
@@ -285,7 +329,8 @@ client ── Idempotency-Key: "…" ──▶ IdempotencyMiddleware (PSR-15) �
                                         ▼
                                    Idempotency ── claim / complete / release ──▶ IdempotencyStore
                                                                                   ├─ RedisStore (Lua, every node)
-                                                                                  └─ InMemoryStore (one process)
+                                                                                  ├─ InMemoryStore (one process)
+                                                                                  └─ PdoStore (the transaction of the effect)
 kariricode/exception ^2.2.2   family bases · IDEM 5500–5599
 ```
 
@@ -310,9 +355,10 @@ throws.
 |---|---|---|---|
 | IDEM_5500 | `InvalidKeyException` | Protocol | `outOfFormat()`, `notAUuid()` |
 | IDEM_5520 | `ClaimNotAcquiredException` | Configuration | `notAcquired()` |
-| IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `commandRejected()`, `malformedReply()` |
+| IDEM_5521 | `TransactionRequiredException` | Configuration | `forClaim()` |
+| IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `statementFailed($previous)`, `keyVanished()`, `commandRejected()`, `malformedReply()` |
 | IDEM_5541 | `CorruptRecordException` | Runtime | `notAnEntry()`, `notAResponse()` |
-| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()` |
+| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()` |
 
 ```php
 use KaririCode\Idempotency\Exception\IdempotencyCode;
@@ -367,7 +413,10 @@ composer check     # style, PHPStan max, Psalm 1, complexity, loop audit, the su
 ```
 
 The integration suite runs `RedisStore` against the Redis at `REDIS_HOST` and
-`REDIS_PORT` (127.0.0.1:6379 by default) and is skipped without one.
+`REDIS_PORT` (127.0.0.1:6379 by default), and `PdoStore` against SQLite and the
+databases whose DSNs are in `IDEMPOTENCY_PGSQL` and `IDEMPOTENCY_MYSQL`, with
+their users in `IDEMPOTENCY_PGSQL_USER` and `IDEMPOTENCY_MYSQL_USER`. The cases
+of a server that is not there are skipped.
 
 ## Documentation
 

@@ -149,6 +149,7 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
             Outcome::Replayed => ResponseRecord::response(payload: (string) $claim->payload, responses: $this->responses, streams: $this->streams),
             Outcome::Outstanding => $this->problem(status: 409, detail: 'A request is outstanding for this Idempotency-Key: retry once it completes.'),
             Outcome::Mismatched => $this->problem(status: 422, detail: 'Idempotency-Key is already used by another request: send this one with a new key.'),
+            Outcome::Expired => $this->problem(status: 409, detail: 'The request of this Idempotency-Key already ran, and its response is no longer kept: it does not run again.'),
         };
     }
 

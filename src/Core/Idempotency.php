@@ -27,7 +27,8 @@ use KaririCode\Idempotency\ValueObject\IdempotencyKey;
  *
  * Preconditions: 1 <= lockSeconds <= ttlSeconds; ttlSeconds is at most 30
  * days and lockSeconds at most a day. A request that runs longer than the
- * lock can run twice: the lock is the longest the operation takes.
+ * lock can run twice: the lock is the longest the operation takes. Over
+ * PdoStore neither time makes a key new: the first ends the result alone.
  *
  * Thread-safety: immutable; safe to share as far as the store is.
  *
@@ -40,7 +41,7 @@ use KaririCode\Idempotency\ValueObject\IdempotencyKey;
  *     if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $handle($body)); }
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.2–§2.6;
- * ARFA 1.3 P4; ADR-001, ADR-002; SPEC-001 §3.
+ * ARFA 1.3 P4; ADR-001, ADR-002, ADR-006; SPEC-001 §3.
  *
  * @api
  */
@@ -85,6 +86,7 @@ final readonly class Idempotency
         return match (true) {
             $found === null => Claim::acquired(key: $key, scope: $scope, entry: $pending),
             !hash_equals($found->fingerprint, $fingerprint) => Claim::mismatched(key: $key, scope: $scope),
+            $found->resultExpired => Claim::expired(key: $key, scope: $scope),
             $found->payload === null => Claim::outstanding(key: $key, scope: $scope),
             default => Claim::replayed(key: $key, scope: $scope, payload: $found->payload),
         };

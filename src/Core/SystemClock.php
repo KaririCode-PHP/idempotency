@@ -9,12 +9,12 @@ use Override;
 use Psr\Clock\ClockInterface;
 
 // ── Clock: SystemClock ───────────────────────────────────────────────
-// The time of the machine, for the memory store when none is given.
+// The time of the machine, for the stores when none is given.
 // ─────────────────────────────────────────────────────────────────────
 
 /**
- * The time of the machine, which InMemoryStore reads to expire its keys
- * when the application gives it no clock of its own.
+ * The time of the machine, which InMemoryStore reads to expire its keys, and
+ * PdoStore its results, when the application gives them no clock of its own.
  *
  * Preconditions: none.
  *
@@ -26,7 +26,7 @@ use Psr\Clock\ClockInterface;
  *
  *     new InMemoryStore();   // reads a SystemClock
  *
- * References: PSR-20; ADR-002.
+ * References: PSR-20; ADR-002, ADR-006.
  *
  * @internal
  */
