@@ -231,6 +231,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
             try {
                 $response = $work();
+                self::assertInstanceOf(ResponseInterface::class, $response);
                 $pdo->commit();
 
                 return $response;
