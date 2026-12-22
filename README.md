@@ -254,6 +254,13 @@ The effect must use the connection of the store; kariricode/orm takes the same
 result is gone and the answer is `Expired`: the request ran, and does not run
 again. `eraseExpiredResults()` erases the results whose time ended.
 
+A database can end the transaction under the work: MySQL and MariaDB roll all of
+it back on a deadlock. A work that takes that for a passing failure and goes on
+does not run twice. There what it still writes is rolled back too, and on the
+other databases its key stays, `Interrupted`. This is what `transactional()` of
+the store does. The one of kariricode/orm 8.2 does not, so on MySQL and MariaDB
+use the one of the store.
+
 Over `PdoStore` the middleware needs the same transaction, and is not built
 without it. A handler that writes and then answers 409 has its write rolled back
 with the key, and the client gets the 409:
@@ -265,7 +272,7 @@ $middleware = new IdempotencyMiddleware(
     scope: static fn(ServerRequestInterface $request): string => (string) $request->getAttribute('principal'),
     responses: $psr17,
     streams: $psr17,
-    transaction: $store->transactional(...),                  // or the transactional() of the ORM session
+    transaction: $store->transactional(...),                  // or, but for MySQL and MariaDB, the one of the ORM session
 );
 ```
 
@@ -403,7 +410,7 @@ throws.
 |---|---|---|---|
 | IDEM_5500 | `InvalidKeyException` | Protocol | `outOfFormat()`, `notAUuid()` |
 | IDEM_5520 | `ClaimNotAcquiredException` | Configuration | `notAcquired()` |
-| IDEM_5521 | `TransactionBoundaryException` | Configuration | `claimOutside()`, `releaseInside()`, `keyLost()`, `responseNotKept()`, `notRun()` |
+| IDEM_5521 | `TransactionBoundaryException` | Configuration | `claimOutside()`, `releaseInside()`, `endedByTheWork()`, `keyLost()`, `responseNotKept()`, `notRun()` |
 | IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `statementFailed($previous)`, `keyVanished()`, `commandRejected()`, `malformedReply()` |
 | IDEM_5541 | `CorruptRecordException` | Runtime | `notAnEntry()`, `notAResponse()` |
 | IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()`, `transactionMissing()`, `transactionWithoutStore()`, `storeNotRecoverable()` |
@@ -425,7 +432,7 @@ try {
 
 This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
 ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). The quality
-record of 1.1.0 is
+record of 1.1.1 is
 [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
 
 | Standard | Declared in `composer.json` |

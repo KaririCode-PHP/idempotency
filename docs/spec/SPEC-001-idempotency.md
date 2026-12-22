@@ -1,7 +1,7 @@
-# SPEC-001 — kariricode/idempotency 1.1.0
+# SPEC-001 — kariricode/idempotency 1.1.1
 
 **Status:** Accepted
-**Date:** 2026-12-18, revised 2026-12-22 for 1.1.0
+**Date:** 2026-12-18, revised 2026-12-22 for 1.1.1
 **Specification:** KaririCode Specification 4.8.1, ARFA 1.3 level 1
 
 The normative behaviour of the package. "MUST" and "MUST NOT" are used as in
@@ -100,6 +100,12 @@ whose state is what it is for (ADR-002); nothing holds static state
 - `transactional()` MUST commit what returns, roll back what throws, and fail
   with 5540 when the transaction does not begin, does not commit or does not
   roll back, with the first failure as the last cause (PdoStoreTest).
+- `transactional()` MUST NOT commit when its work no longer holds a key that it
+  claimed. When the transaction ends while the work runs, what the work writes
+  after that MUST NOT be left for a second run: on MySQL and MariaDB it MUST be
+  rolled back, and on the others the keys MUST stay without a result, and the
+  call fail with 5521. A transaction that was open before MUST be left as it is
+  (PdoStoreTest, IdempotencyMiddlewareTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
   MUST come back without its result once the time to live ends, and a pending
   one that was committed MUST come back interrupted once its lock ends,

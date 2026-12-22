@@ -98,7 +98,7 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
      * @param Closure(ServerRequestInterface): string                 $scope       the space of the keys, such as the authenticated principal
      * @param list<string>                                            $methods     the methods the middleware guards
      * @param (Closure(ServerRequestInterface, string): string)|null $fingerprint the fingerprint of a request and its body
-     * @param (Closure(Closure(): ResponseInterface): mixed)|null    $transaction runs a request in the transaction of its key: commits when the closure returns, rolls back and throws the same when it throws, and throws something else when it does not roll back, as PdoStore::transactional() does
+     * @param (Closure(Closure(): ResponseInterface): mixed)|null    $transaction runs a request in the transaction of its key: commits when the closure returns, rolls back and throws the same when it throws, and throws something else when it does not roll back or when the database ended it before, as PdoStore::transactional() does
      *
      * @throws IdempotencyException 5570 for methods that are not tokens, a documentation page that is not an absolute URI, or a transaction without a store in it, or the reverse
      */

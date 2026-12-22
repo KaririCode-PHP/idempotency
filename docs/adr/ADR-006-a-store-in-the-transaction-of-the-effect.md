@@ -1,6 +1,6 @@
 # ADR-006 — A Store in the Transaction of the Effect
 
-**Status:** Accepted (1.1.0)
+**Status:** Accepted (1.1.0, amended in 1.1.1)
 **Date:** 2026-12-22
 
 ## Context
@@ -34,6 +34,22 @@ together or not at all. Two rules keep it so, each refused with
 that fails is never a success, and a rollback that fails is what fails, with
 the first failure as its cause: the middleware then answers no 409, which a
 client would read as "nothing happened".
+
+**The transaction can end under its work** (1.1.1). InnoDB rolls back the whole
+transaction on a deadlock, SQLite does it for `OR ROLLBACK` and for a full disk,
+and a work can end it itself. The key goes with it. What the work writes after
+that would commit by itself, without the key, and the next request would write it
+again. So `transactional()`:
+
+- turns autocommit off on MySQL and MariaDB while the work runs. What it writes
+  after the rollback is in another transaction, which is rolled back too, also
+  when another request took the key at that moment;
+- keeps the keys on the other databases, where a statement may have committed
+  already, as those of a request that was cut off. Nothing runs under them until
+  the application settles them;
+- reads, before the commit, that each key is still held by its claim, so a work
+  that swallowed the failure is not taken for a success. PostgreSQL would answer
+  the commit of a transaction that it gave up as if it had committed.
 
 **The middleware.** It takes the transaction as a closure, such as
 `PdoStore::transactional()` or the `transactional()` of kariricode/orm, and
@@ -83,6 +99,12 @@ a migration, for PostgreSQL, MySQL, MariaDB and SQLite.
 - The application has to find out what happened to a request that was cut off.
   It abandons it only when it knows that the request did not run and will not:
   a process that is slow and not dead would run its effect beside the new one.
+- Each transaction costs one read more, and two statements more on MySQL and
+  MariaDB.
+- A work that ends the transaction and begins another one itself can still commit
+  what it wrote in between.
+- The `transactional()` of kariricode/orm 8.2 does not turn autocommit off. On
+  MySQL and MariaDB the application uses the one of the store.
 - `Outcome` has two new cases. A `match` over it without a default has to say
   what they mean, although only a `TransactionalStore` answers them.
 - Two transactions that wait for the same key can be ended by the database as
