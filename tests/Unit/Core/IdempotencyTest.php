@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Idempotency\Tests\Unit\Core;
 
 use KaririCode\Idempotency\Contract\IdempotencyStore;
+use KaririCode\Idempotency\Contract\TransactionalStore;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
 use KaririCode\Idempotency\Enum\Outcome;
@@ -76,6 +77,39 @@ final class IdempotencyTest extends TestCase
         self::assertSame([Outcome::Expired, null, null], [$expired->outcome, $expired->entry, $expired->payload]);
         self::assertSame([$key, 'client a'], [$expired->key, $expired->scope]);
         self::assertSame(Outcome::Mismatched, $idempotency->begin($key, 'order 8')->outcome, 'another request is refused as such');
+    }
+
+    #[Test]
+    public function aRequestThatWasCutOffIsSettledOnlyByWhoRecoversIt(): void
+    {
+        $held = new Entry('0123456789abcdef0123456789abcdef', 'order 7')->interrupted();
+        $store = $this->createMock(TransactionalStore::class);
+        $store->method('claim')->willReturn($held);
+        $store->method('held')->with(hash('sha256', "client a\0" . self::KEY))->willReturn($held);
+        $store->expects(self::once())->method('complete')->with(self::anything(), $held->completedWith('created 7'), 600)->willReturn(true);
+        $idempotency = new Idempotency($store, ttlSeconds: 600);
+        $key = new IdempotencyKey(self::KEY);
+
+        $repeated = $idempotency->begin($key, 'order 7', scope: 'client a');
+        self::assertSame([Outcome::Interrupted, null, null, $key, 'client a'], [$repeated->outcome, $repeated->entry, $repeated->payload, $repeated->key, $repeated->scope]);
+
+        $recovered = $idempotency->recover($key, 'order 7', scope: 'client a');
+        self::assertNotNull($recovered);
+        self::assertSame([Outcome::Interrupted, $held, null, $key, 'client a'], [$recovered->outcome, $recovered->entry, $recovered->payload, $recovered->key, $recovered->scope]);
+        self::assertTrue($idempotency->complete($recovered, 'created 7'));
+        self::assertSame([Outcome::Mismatched, null], [$idempotency->recover($key, 'order 8', scope: 'client a')?->outcome, $idempotency->recover($key, 'order 8', scope: 'client a')?->entry]);
+
+        $this->expectExceptionObject(ClaimNotAcquiredException::notAcquired());
+
+        $idempotency->complete($repeated, 'created 7');
+    }
+
+    #[Test]
+    public function aStoreThatGivesItsKeysBackHasNothingToRecover(): void
+    {
+        $this->expectExceptionObject(InvalidSettingException::storeNotRecoverable());
+
+        $this->idempotency->recover(new IdempotencyKey(self::KEY), 'order 7');
     }
 
     #[Test]

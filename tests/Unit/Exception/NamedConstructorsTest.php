@@ -15,7 +15,7 @@ use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidKeyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
-use KaririCode\Idempotency\Exception\TransactionRequiredException;
+use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -28,7 +28,7 @@ use RuntimeException;
  */
 #[CoversClass(InvalidKeyException::class)]
 #[CoversClass(ClaimNotAcquiredException::class)]
-#[CoversClass(TransactionRequiredException::class)]
+#[CoversClass(TransactionBoundaryException::class)]
 #[CoversClass(StoreUnavailableException::class)]
 #[CoversClass(CorruptRecordException::class)]
 #[CoversClass(InvalidSettingException::class)]
@@ -40,8 +40,12 @@ final class NamedConstructorsTest extends TestCase
     {
         yield 'InvalidKeyException::outOfFormat' => [static fn(): IdempotencyException => InvalidKeyException::outOfFormat(), IdempotencyCode::InvalidKey, Protocol::class, '[IDEM_5500] An idempotency key has the length its format sets, in letters, digits, "-", ".", "_" and "~".'];
         yield 'InvalidKeyException::notAUuid' => [static fn(): IdempotencyException => InvalidKeyException::notAUuid(), IdempotencyCode::InvalidKey, Protocol::class, '[IDEM_5500] An idempotency key of this API is a UUID in its text form (RFC 9562).'];
-        yield 'ClaimNotAcquiredException::notAcquired' => [static fn(): IdempotencyException => ClaimNotAcquiredException::notAcquired(), IdempotencyCode::ClaimNotAcquired, Configuration::class, '[IDEM_5520] complete() and abandon() take a claim that begin() acquired; a replayed, outstanding or mismatched claim holds no lock.'];
-        yield 'TransactionRequiredException::forClaim' => [static fn(): IdempotencyException => TransactionRequiredException::forClaim(), IdempotencyCode::TransactionRequired, Configuration::class, '[IDEM_5521] PdoStore claims a key inside the transaction of the effect: open the transaction, then claim.'];
+        yield 'ClaimNotAcquiredException::notAcquired' => [static fn(): IdempotencyException => ClaimNotAcquiredException::notAcquired(), IdempotencyCode::ClaimNotAcquired, Configuration::class, '[IDEM_5520] complete() and abandon() take a claim that begin() acquired or recover() found; any other claim holds nothing to settle.'];
+        yield 'TransactionBoundaryException::claimOutside' => [static fn(): IdempotencyException => TransactionBoundaryException::claimOutside(), IdempotencyCode::TransactionBoundary, Configuration::class, '[IDEM_5521] PdoStore claims a key inside the transaction of the effect: open the transaction, then claim.'];
+        yield 'TransactionBoundaryException::releaseInside' => [static fn(): IdempotencyException => TransactionBoundaryException::releaseInside(), IdempotencyCode::TransactionBoundary, Configuration::class, '[IDEM_5521] A key is not given back inside a transaction, where what its request wrote could commit without it: roll the transaction back.'];
+        yield 'TransactionBoundaryException::keyLost' => [static fn(): IdempotencyException => TransactionBoundaryException::keyLost(), IdempotencyCode::TransactionBoundary, Configuration::class, '[IDEM_5521] The request ended the transaction of its key, so its response cannot be kept with what it wrote.'];
+        yield 'TransactionBoundaryException::responseNotKept' => [static fn(): IdempotencyException => TransactionBoundaryException::responseNotKept(), IdempotencyCode::TransactionBoundary, Configuration::class, '[IDEM_5521] A response that asks to try again is not kept: its transaction is rolled back.'];
+        yield 'TransactionBoundaryException::notRun' => [static fn(): IdempotencyException => TransactionBoundaryException::notRun(), IdempotencyCode::TransactionBoundary, Configuration::class, '[IDEM_5521] The transaction given to the middleware did not run the request.'];
         yield 'StoreUnavailableException::unreachable' => [static fn(): IdempotencyException => StoreUnavailableException::unreachable(new RuntimeException('down')), IdempotencyCode::StoreUnavailable, Runtime::class, '[IDEM_5540] The store of idempotency keys could not be reached.'];
         yield 'StoreUnavailableException::commandRejected' => [static fn(): IdempotencyException => StoreUnavailableException::commandRejected(), IdempotencyCode::StoreUnavailable, Runtime::class, '[IDEM_5540] The store of idempotency keys refused a command.'];
         yield 'StoreUnavailableException::statementFailed' => [static fn(): IdempotencyException => StoreUnavailableException::statementFailed(new RuntimeException('no such table')), IdempotencyCode::StoreUnavailable, Runtime::class, '[IDEM_5540] The database of the idempotency keys failed a statement.'];
@@ -57,6 +61,9 @@ final class NamedConstructorsTest extends TestCase
         yield 'InvalidSettingException::prefixOutOfRules' => [static fn(): IdempotencyException => InvalidSettingException::prefixOutOfRules(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] The prefix of the Redis keys is 1 to 64 printable ASCII characters without spaces.'];
         yield 'InvalidSettingException::tableOutOfRules' => [static fn(): IdempotencyException => InvalidSettingException::tableOutOfRules(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] The table of the keys is named with 1 to 63 letters, digits or "_", the first not a digit.'];
         yield 'InvalidSettingException::driverNotSupported' => [static fn(): IdempotencyException => InvalidSettingException::driverNotSupported(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] PdoStore keeps its keys in PostgreSQL, MySQL, MariaDB or SQLite.'];
+        yield 'InvalidSettingException::transactionMissing' => [static fn(): IdempotencyException => InvalidSettingException::transactionMissing(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] The store keeps a key in the transaction of its request: give the middleware that transaction.'];
+        yield 'InvalidSettingException::transactionWithoutStore' => [static fn(): IdempotencyException => InvalidSettingException::transactionWithoutStore(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] A transaction rolls back no key of a store outside its database: give the middleware a store such as PdoStore, or no transaction.'];
+        yield 'InvalidSettingException::storeNotRecoverable' => [static fn(): IdempotencyException => InvalidSettingException::storeNotRecoverable(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] recover() needs a store that keeps a request that was cut off, such as PdoStore; this one gives its key back.'];
     }
 
     /**

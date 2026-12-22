@@ -31,13 +31,14 @@ response but the three answers of §5.
 |---|---|---|
 | `Core\Idempotency` | `@api` | claims a key, completes or abandons the claim |
 | `Contract\IdempotencyStore` | `@api` | the port of the keys: claim, complete, release |
+| `Contract\TransactionalStore` | `@api` | the port of a store whose keys commit with the effect and end with no time |
 | `Core\Store\InMemoryStore`, `RedisStore` | `@api` | the keys of one process; the keys of every node, in Redis |
 | `Core\Store\PdoStore` | `@api` | the keys in the database and the transaction of the effect |
 | `Core\Store\EntryCodec` | `@internal` | an entry as the text Redis keeps, or of the columns of a table |
 | `Core\SystemClock` | `@internal` | the time of the machine, for the stores |
 | `ValueObject\KeyFormat`, `IdempotencyKey` | `@api` | the format an API publishes; a key checked against it |
 | `ValueObject\Entry`, `Claim` | `@api` | what a key holds; what begin() found |
-| `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched, Expired |
+| `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched, Expired, Interrupted |
 | `Integration\Http\IdempotencyMiddleware` | `@api` | the field at the PSR-15 edge |
 | `Integration\Http\KeyField`, `ResponseRecord` | `@internal` | the parser of the field; a response as a payload |
 | `Exception\IdempotencyCode`, `IdempotencyException` and 6 final exceptions | `@api` | §7 |
@@ -60,15 +61,21 @@ whose state is what it is for (ADR-002); nothing holds static state
   entry whose token is 32 hexadecimal digits from `random_bytes()`, and
   answer: Acquired when nothing held the key; Mismatched when the entry that
   holds it has another fingerprint, before anything else; Expired when that
-  entry is completed and its result is no longer kept; Outstanding when it
-  is pending; Replayed, with its payload, when it is completed. Only an
-  Acquired claim lets the request run (IdempotencyTest).
+  entry is completed and its result is no longer kept; Interrupted when it is
+  pending, its lock ended and the store still holds it; Outstanding when it is
+  pending; Replayed, with its payload, when it is completed. Only an Acquired
+  claim lets the request run (IdempotencyTest).
+- `recover()` MUST take the key, the request and the scope alone, and answer
+  as `begin()` does without claiming: null when nothing holds the key, and an
+  Interrupted claim that can be completed or abandoned. The Interrupted claim
+  of `begin()` MUST NOT be. A store that is no `TransactionalStore` MUST be
+  refused with 5570 (IdempotencyTest, PdoStoreTest).
 - The store MUST see the key as the SHA-256 of the scope, a NUL and the
   key, so keys of different scopes never meet (IdempotencyTest).
 - `complete()` MUST keep the payload for the time to live and `abandon()`
-  MUST release the key, both only for an Acquired claim, refused with 5520
-  otherwise; each returns false when the lock ran out and another claim
-  holds the key, which keeps it (IdempotencyTest).
+  MUST release the key, both only for an Acquired or recovered claim, refused
+  with 5520 otherwise; each returns false when that claim no longer holds the
+  key (IdempotencyTest, PdoStoreTest).
 
 ## 4. Stores
 
@@ -87,15 +94,18 @@ whose state is what it is for (ADR-002); nothing holds static state
   connection fails, Redis refuses the command or the reply is of another
   kind (RedisStoreTest).
 - `PdoStore` MUST claim only inside a transaction that is open on its
-  connection, and refuse with 5521 outside one, so the claim, the effect and
-  the result commit together or not at all. A second transaction with the
-  key MUST wait for the first or fail with 5540, never run beside it
+  connection and release only outside one, and refuse the rest with 5521, so
+  no effect commits without its key. A second transaction with the key MUST
+  wait for the first or fail with 5540, never run beside it (PdoStoreTest).
+- `transactional()` MUST commit what returns, roll back what throws, and fail
+  with 5540 when the transaction does not begin or does not commit
   (PdoStoreTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
-  MUST come back without its result once the time to live ends, whatever time
-  passed, and a pending one that was committed MUST stay until the
-  application completes or releases it. `eraseExpiredResults()` MUST erase
-  only the payloads whose time ended (PdoStoreTest).
+  MUST come back without its result once the time to live ends, and a pending
+  one that was committed MUST come back interrupted once its lock ends,
+  whatever time passed. Another process MUST be able to recover and settle it
+  after the first one was killed. `eraseExpiredResults()` MUST erase only the
+  payloads whose time ended (PdoStoreTest).
 - `PdoStore` MUST accept PostgreSQL, MySQL, MariaDB and SQLite, and a table
   named with 1 to 63 letters, digits or `_`, the first not a digit; refuse
   others with 5570; and fail with 5540 when a statement fails (PdoStoreTest).
@@ -114,8 +124,8 @@ whose state is what it is for (ADR-002); nothing holds static state
   (KeyFieldTest).
 - A guarded request without the field MUST be answered 400 when the field
   is required, the default, and run as it is otherwise; a field that is no
-  key of the format, 400; a key held by a request in flight, or whose
-  response is no longer kept, 409; a key used with another fingerprint, 422;
+  key of the format, 400; a key held by a request in flight or cut off, or
+  whose response is no longer kept, 409; a key used with another fingerprint, 422;
   a key whose request completed, the kept response. None of them runs the
   handler (IdempotencyMiddlewareTest).
 - These answers but the kept response MUST be `application/problem+json` with
@@ -132,6 +142,14 @@ whose state is what it is for (ADR-002); nothing holds static state
   response and an exception of the handler MUST release the key. A failure
   of the store while the key is released MUST be chained to the handler's
   failure, which goes on (IdempotencyMiddlewareTest).
+- Given a transaction, the middleware MUST run the exchange in it, and MUST
+  NOT delete the key: a response that is not kept and a failure roll back what
+  the handler wrote together with its key, and the client still gets that
+  response. A commit that fails, a key that the handler lost and a transaction
+  that did not run the request MUST NOT be answered as a success. A write that
+  the application commits by itself MUST commit with its key. A transaction
+  without a `TransactionalStore`, and the reverse, MUST be refused with 5570
+  (IdempotencyMiddlewareTest, against each database).
 - A kept response MUST be replayed with its status, reason phrase, fields
   and body byte for byte, but `Connection`, `Date`, `Keep-Alive`,
   `Proxy-Connection`, `Set-Cookie`, `TE`, `Trailer`, `Transfer-Encoding` and
@@ -145,7 +163,8 @@ whose state is what it is for (ADR-002); nothing holds static state
   so can one repeated after the time to live. In `PdoStore` neither happens.
 - **Effects outside the database.** `PdoStore` guards what commits in its
   transaction. For another effect the claim is committed first, and a crash
-  leaves it Outstanding until the application settles it.
+  leaves it Interrupted until the application finds out what happened and
+  settles it, through `recover()`.
 - **Half-done work.** A handler that fails after part of its work releases
   the key, and the retry runs the request again: the work must be
   transactional.
@@ -165,7 +184,7 @@ kariricode/exception registers them; see the table in the README and
 [ADR-004](../adr/ADR-004-exceptions-and-the-idem-code-block.md). Each code
 has its own final class, built only by its named constructors, one per rule,
 which take no text: 5500 `InvalidKeyException` (Protocol), 5520
-`ClaimNotAcquiredException` and 5521 `TransactionRequiredException`
+`ClaimNotAcquiredException` and 5521 `TransactionBoundaryException`
 (Configuration), 5540
 `StoreUnavailableException` and 5541 `CorruptRecordException` (Runtime),
 5570 `InvalidSettingException` (Configuration). A message names the rule and

@@ -4,19 +4,21 @@ declare(strict_types=1);
 
 namespace KaririCode\Idempotency\Core\Store;
 
-use KaririCode\Idempotency\Contract\IdempotencyStore;
+use Closure;
+use KaririCode\Idempotency\Contract\TransactionalStore;
 use KaririCode\Idempotency\Core\SystemClock;
 use KaririCode\Idempotency\Exception\CorruptRecordException;
 use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
-use KaririCode\Idempotency\Exception\TransactionRequiredException;
+use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use KaririCode\Idempotency\ValueObject\Entry;
 use Override;
 use PDO;
 use PDOException;
 use PDOStatement;
 use Psr\Clock\ClockInterface;
+use Throwable;
 
 // ── Service: PdoStore ────────────────────────────────────────────────
 // The keys in the database of the application, in its transaction.
@@ -30,13 +32,14 @@ use Psr\Clock\ClockInterface;
  * same key waits for the first, then reads what it left.
  *
  * Time never makes a used key new. When the time to live ends, what ends is
- * the result: the entry stays, and says that the request ran. A claim that
- * was committed without a result is an operation whose outcome nobody knows,
- * so its lock gives nothing back either: the application finds out what
- * happened and settles the claim, with complete() or release().
+ * the result: the entry stays, and says that the request ran. When the lock of
+ * a claim that was committed ends without a result, nobody knows whether the
+ * request ran: the entry stays too, until the application finds out, in any
+ * process, and settles it through Idempotency::recover().
  *
  * Preconditions: claim() runs inside a transaction of $pdo, which is the
- * connection of the effect too; the table is the one createTable() gives.
+ * connection of the effect too, and release() outside one, so no effect
+ * commits without its key; the table is the one createTable() gives.
  *
  * Thread-safety: as safe to share as the connection is.
  *
@@ -45,16 +48,16 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     $pdo->beginTransaction();
- *     $claim = $idempotency->begin($key, $digest, scope: $tenant);   // over a PdoStore($pdo)
- *     if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $addBook()); }
- *     $pdo->commit();
+ *     $store->transactional(function () use ($idempotency, $key, $digest, $addBook): void {
+ *         $claim = $idempotency->begin($key, $digest);
+ *         if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $addBook()); }
+ *     });
  *
  * References: ASVS 5.0 V2.3.3, V15.4.2; ADR-006.
  *
  * @api
  */
-final readonly class PdoStore implements IdempotencyStore
+final readonly class PdoStore implements TransactionalStore
 {
     /** The table when the application names none. */
     public const string TABLE = 'idempotency_keys';
@@ -93,13 +96,46 @@ final readonly class PdoStore implements IdempotencyStore
         [$hash, $text, $options] = self::types(driver: $driver, table: $table);
 
         return "CREATE TABLE {$table} (key_hash {$hash} NOT NULL PRIMARY KEY, token {$hash} NOT NULL, fingerprint {$text} NOT NULL,"
-            . " payload {$text} NULL, claimed_at BIGINT NOT NULL, completed_at BIGINT NULL, result_until BIGINT NULL){$options}";
+            . " payload {$text} NULL, claimed_at BIGINT NOT NULL, locked_until BIGINT NOT NULL, completed_at BIGINT NULL, result_until BIGINT NULL){$options}";
     }
 
     /**
-     * Claims the key in the transaction that is open. The lock is not used:
-     * until the transaction ends the database holds the key, and after it a
-     * claim without a result stays until the application settles it.
+     * Runs $work in a transaction of the connection: commits it when $work
+     * returns, and rolls it back when $work throws.
+     *
+     * @template T
+     *
+     * @param Closure(): T $work
+     *
+     * @return T
+     *
+     * @throws IdempotencyException 5540 for a transaction that did not begin or did not commit
+     */
+    public function transactional(Closure $work): mixed
+    {
+        self::step($this->pdo->beginTransaction(...));
+
+        try {
+            $result = $work();
+            self::step($this->pdo->commit(...));
+
+            return $result;
+        } catch (Throwable $failure) {
+            try {
+                if ($this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+            } finally {
+                throw $failure;
+            }
+        }
+    }
+
+    /**
+     * Claims the key in the transaction that is open. Until it ends the
+     * database holds the key. The lock counts for a claim that is committed
+     * before its result: after it the entry is an interrupted one, and still
+     * holds the key.
      *
      * @throws IdempotencyException 5521 outside a transaction, 5540 for a statement that failed, 5541 for a row that does not read
      */
@@ -107,16 +143,17 @@ final readonly class PdoStore implements IdempotencyStore
     public function claim(string $key, Entry $pending, int $lockSeconds): ?Entry
     {
         if (!$this->pdo->inTransaction()) {
-            throw TransactionRequiredException::forClaim();
+            throw TransactionBoundaryException::claimOutside();
         }
 
-        $columns = "INTO {$this->table} (key_hash, token, fingerprint, claimed_at) VALUES (?, ?, ?, ?)";
+        $now = $this->now();
+        $columns = "INTO {$this->table} (key_hash, token, fingerprint, claimed_at, locked_until) VALUES (?, ?, ?, ?, ?)";
         $claimed = $this->run(
             $this->driver === 'mysql' ? "INSERT IGNORE {$columns}" : "INSERT {$columns} ON CONFLICT (key_hash) DO NOTHING",
-            [$key, $pending->token, base64_encode($pending->fingerprint), $this->now()],
+            [$key, $pending->token, base64_encode($pending->fingerprint), $now, $now + $lockSeconds * 1_000_000],
         );
 
-        return $claimed->rowCount() === 1 ? null : $this->held($key);
+        return $claimed->rowCount() === 1 ? null : $this->held($key) ?? throw StoreUnavailableException::keyVanished();
     }
 
     #[Override]
@@ -130,10 +167,49 @@ final readonly class PdoStore implements IdempotencyStore
         )->rowCount() === 1;
     }
 
+    /**
+     * Gives the key back, in a statement of its own. Inside a transaction it
+     * would delete the key and leave what the request wrote to be committed.
+     *
+     * @throws IdempotencyException 5521 inside a transaction, 5540 for a statement that failed
+     */
     #[Override]
     public function release(string $key, Entry $pending): bool
     {
+        if ($this->pdo->inTransaction()) {
+            throw TransactionBoundaryException::releaseInside();
+        }
+
         return $this->run("DELETE FROM {$this->table} WHERE key_hash = ? AND token = ? AND completed_at IS NULL", [$key, $pending->token])->rowCount() === 1;
+    }
+
+    /**
+     * What holds $key. The database compares the time, so no driver decides
+     * how a number is read. MySQL reads the row as it is now, and not as it
+     * was when the transaction began.
+     */
+    #[Override]
+    public function held(string $key): ?Entry
+    {
+        $now = $this->now();
+        $row = $this->run(
+            "SELECT token, fingerprint, payload, CASE WHEN completed_at IS NULL AND locked_until > ? THEN 'pending' WHEN completed_at IS NULL THEN 'interrupted' WHEN result_until > ? THEN 'kept' ELSE 'expired' END"
+            . " FROM {$this->table} WHERE key_hash = ?" . ($this->driver === 'mysql' ? ' LOCK IN SHARE MODE' : ''),
+            [$now, $now, $key],
+        )->fetch(PDO::FETCH_NUM);
+
+        if (!is_array($row)) {
+            return null;
+        }
+
+        $entry = EntryCodec::ofColumns(token: $row[0] ?? null, fingerprint: $row[1] ?? null, payload: $row[2] ?? null);
+
+        return match ($row[3] ?? null) {
+            'pending' => $entry->pending(),
+            'interrupted' => $entry->interrupted(),
+            'expired' => $entry->withoutResult(),
+            default => $entry->payload === null ? throw CorruptRecordException::notAnEntry() : $entry,
+        };
     }
 
     /**
@@ -145,34 +221,6 @@ final readonly class PdoStore implements IdempotencyStore
     public function eraseExpiredResults(): int
     {
         return $this->run("UPDATE {$this->table} SET payload = NULL WHERE payload IS NOT NULL AND result_until <= ?", [$this->now()])->rowCount();
-    }
-
-    /**
-     * What holds $key. The database compares the time, so no driver decides
-     * how a number is read. MySQL reads the row as it is now, and not as it
-     * was when the transaction began.
-     *
-     * @throws IdempotencyException 5540 for a key that is gone, 5541 for a row that does not read
-     */
-    private function held(string $key): Entry
-    {
-        $row = $this->run(
-            "SELECT token, fingerprint, payload, CASE WHEN completed_at IS NULL THEN 'pending' WHEN result_until > ? THEN 'kept' ELSE 'expired' END"
-            . " FROM {$this->table} WHERE key_hash = ?" . ($this->driver === 'mysql' ? ' LOCK IN SHARE MODE' : ''),
-            [$this->now(), $key],
-        )->fetch(PDO::FETCH_NUM);
-
-        if (!is_array($row)) {
-            throw StoreUnavailableException::keyVanished();
-        }
-
-        $entry = EntryCodec::ofColumns(token: $row[0] ?? null, fingerprint: $row[1] ?? null, payload: $row[2] ?? null);
-
-        return match ($row[3] ?? null) {
-            'pending' => $entry->pending(),
-            'expired' => $entry->withoutResult(),
-            default => $entry->payload === null ? throw CorruptRecordException::notAnEntry() : $entry,
-        };
     }
 
     /**
@@ -196,6 +244,24 @@ final readonly class PdoStore implements IdempotencyStore
             return $statement->execute() ? $statement : throw StoreUnavailableException::commandRejected();
         } catch (PDOException $failure) {
             throw StoreUnavailableException::statementFailed($failure);
+        }
+    }
+
+    /**
+     * @param Closure(): bool $step one that begins or commits a transaction
+     *
+     * @throws IdempotencyException 5540 for a step that failed, on a connection that throws and on one that does not
+     */
+    private static function step(Closure $step): void
+    {
+        try {
+            $done = $step();
+        } catch (PDOException $failure) {
+            throw StoreUnavailableException::statementFailed($failure);
+        }
+
+        if (!$done) {
+            throw StoreUnavailableException::commandRejected();
         }
     }
 

@@ -39,6 +39,7 @@ final readonly class Entry
         public string $fingerprint,
         public ?string $payload = null,
         public bool $resultExpired = false,
+        public bool $lockExpired = false,
     ) {}
 
     /** The entry of the claim once its request has produced $payload. */
@@ -57,5 +58,11 @@ final readonly class Entry
     public function withoutResult(): self
     {
         return new self(token: $this->token, fingerprint: $this->fingerprint, resultExpired: true);
+    }
+
+    /** The entry once its lock ended and no result came: nobody knows whether the request ran. */
+    public function interrupted(): self
+    {
+        return new self(token: $this->token, fingerprint: $this->fingerprint, lockExpired: true);
     }
 }

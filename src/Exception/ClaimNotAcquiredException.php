@@ -46,6 +46,6 @@ final class ClaimNotAcquiredException extends ConfigurationException implements 
 
     public static function notAcquired(): self
     {
-        return new self('complete() and abandon() take a claim that begin() acquired; a replayed, outstanding or mismatched claim holds no lock.');
+        return new self('complete() and abandon() take a claim that begin() acquired or recover() found; any other claim holds nothing to settle.');
     }
 }

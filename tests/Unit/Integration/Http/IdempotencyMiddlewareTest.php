@@ -164,17 +164,33 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
-    public function aKeyWhoseResponseIsNoLongerKeptIsRefusedWith409AndRunsNothing(): void
+    public function aTransactionThatDoesNotHoldTheKeysIsRefused(): void
     {
-        $body = '{"total":120.5}';
+        $this->expectExceptionObject(InvalidSettingException::transactionWithoutStore());
+
+        new IdempotencyMiddleware(idempotency: new Idempotency(new InMemoryStore()), scope: static fn(): string => 'ana', responses: $this->factory, streams: $this->factory, transaction: static fn(Closure $work): mixed => $work());
+    }
+
+    /** @return iterable<string, array{Closure(Entry): Entry, string}> */
+    public static function requestsThatNeverRunAgain(): iterable
+    {
+        yield 'its response is no longer kept' => [static fn(Entry $entry): Entry => $entry->withoutResult(), 'The request of this Idempotency-Key already ran, and its response is no longer kept: it does not run again.'];
+        yield 'it was cut off' => [static fn(Entry $entry): Entry => $entry->interrupted(), 'The request of this Idempotency-Key was cut off, and nobody knows yet whether it ran: it does not run again until that is settled.'];
+    }
+
+    /** @param Closure(Entry): Entry $held */
+    #[Test]
+    #[DataProvider('requestsThatNeverRunAgain')]
+    public function aRequestThatMustNotRunAgainIsRefusedWith409(Closure $held, string $detail): void
+    {
         $store = self::createStub(IdempotencyStore::class);
-        $store->method('claim')->willReturnCallback(static fn(string $key, Entry $pending): Entry => $pending->withoutResult());
+        $store->method('claim')->willReturnCallback(static fn(string $key, Entry $pending): Entry => $held($pending));
         $handler = $this->handler();
 
-        $response = $this->middleware(idempotency: new Idempotency($store))->process($this->post($body), $handler);
+        $response = $this->middleware(idempotency: new Idempotency($store))->process($this->post('{"total":120.5}'), $handler);
 
         self::assertSame(0, $handler->calls);
-        self::assertProblem($response, 409, 'Conflict', 'The request of this Idempotency-Key already ran, and its response is no longer kept: it does not run again.');
+        self::assertProblem($response, 409, 'Conflict', $detail);
     }
 
     /** @return iterable<string, array{Closure(ServerRequestInterface): ServerRequestInterface}> */

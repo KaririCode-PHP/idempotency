@@ -36,7 +36,7 @@ enum IdempotencyCode: int implements ErrorCode
 {
     case InvalidKey = 5500;
     case ClaimNotAcquired = 5520;
-    case TransactionRequired = 5521;
+    case TransactionBoundary = 5521;
     case StoreUnavailable = 5540;
     case CorruptRecord = 5541;
     case InvalidSetting = 5570;

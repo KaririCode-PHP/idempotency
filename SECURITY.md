@@ -36,7 +36,7 @@ these things:
 
 | Threat | Defence |
 |---|---|
-| A request run twice after a crash, or because it is repeated much later | `PdoStore` commits the key, the effect and the result together, and time ends the result and never the key (SPEC-001 §4, ADR-006). `RedisStore` and `InMemoryStore` give a key back when its time ends |
+| A request run twice after a crash, or because it is repeated much later | `PdoStore` commits the key, the effect and the result together, and time ends the result and never the key. A request that was cut off waits until the application settles it (SPEC-001 §4, ADR-006). `RedisStore` and `InMemoryStore` give a key back when its time ends |
 | A request run twice: two requests with one key at the same moment, on one node or on two | reading and claiming a key are one atomic step, a Lua script over one key in Redis (SPEC-001 §4, ADR-002) |
 | A request that outlived its lock undoing the claim that followed it | each claim has a token of 16 random bytes; complete and release change a key only while it holds the pending entry of that token |
 | One client receiving another's kept response, by guessing or reusing its key | keys live in a scope the application gives (the principal or the tenant), the default format asks for 16 characters or more, and the store sees a SHA-256 of the scope and the key (draft §5) |
@@ -67,7 +67,7 @@ V14 and V15.
 | Requirement | Level | What the package does | Left to the application | Evidence |
 |---|---|---|---|---|
 | V2.2.1 input is validated against an expected structure and limits | 1 | the field is parsed by RFC 9651 and the key checked against the published format before it is used | publish the format and the page that documents it | `KeyFieldTest`, `KeyFormatTest`, `IdempotencyMiddlewareTest` |
-| V2.3.3 transactions at the level of the business logic succeed whole or are rolled back | 2 | `PdoStore` claims a key only inside the transaction of the effect | open the transaction on the connection of the store, and run the effect in it | `PdoStoreTest` |
+| V2.3.3 transactions at the level of the business logic succeed whole or are rolled back | 2 | `PdoStore` claims a key only inside the transaction of the effect, and the middleware rolls the write back with its key | give the middleware the transaction of the store, and run the effect on its connection | `PdoStoreTest`, `IdempotencyMiddlewareTest` |
 | V2.3.4 business logic locks keep a limited resource from being booked twice | 2 | a key is claimed atomically, so a repeated request runs once | name the operations a key guards | `IdempotencyTest`, `RedisStoreTest` |
 | V14.2.2 sensitive data is not kept in caches, or is purged after use | 2 | a kept response lives for the time to live of its key, 1 second to 30 days, and `Set-Cookie` is never kept | choose the time to live; keep secrets out of responses a retry may get | `IdempotencyTest`, `ResponseRecordTest` |
 | V15.4.2 checks of a resource's state and the actions on it are one atomic operation | 3 | claim, complete and release are each one Lua script over one key | use a shared store with several workers or nodes | `RedisStoreTest`, `InMemoryStoreTest` |

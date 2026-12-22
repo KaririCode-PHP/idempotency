@@ -72,4 +72,16 @@ final readonly class Claim
     {
         return new self(outcome: Outcome::Expired, key: $key, scope: $scope, entry: null, payload: null);
     }
+
+    /** The same request was cut off. A repeated one learns it, and cannot settle it. */
+    public static function interrupted(IdempotencyKey $key, string $scope): self
+    {
+        return new self(outcome: Outcome::Interrupted, key: $key, scope: $scope, entry: null, payload: null);
+    }
+
+    /** The request that was cut off is held by $entry: find out what happened, then complete or abandon the claim. */
+    public static function recovered(IdempotencyKey $key, string $scope, Entry $entry): self
+    {
+        return new self(outcome: Outcome::Interrupted, key: $key, scope: $scope, entry: $entry, payload: null);
+    }
 }

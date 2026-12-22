@@ -11,11 +11,12 @@ namespace KaririCode\Idempotency\Enum;
 /**
  * What Idempotency::begin() found under a key: nothing, so the request
  * runs (Acquired); the result of the same request, to send again
- * (Replayed); the same request without a result, still in flight or cut off
- * (Outstanding); the key used by a request with another fingerprint
- * (Mismatched); or the same request, which ran and whose result is no longer
- * kept (Expired). Only Acquired runs anything. Over HTTP Outstanding and
- * Expired are 409 and Mismatched is 422.
+ * (Replayed); the same request still in flight (Outstanding); the key used by
+ * a request with another fingerprint (Mismatched); the same request, which ran
+ * and whose result is no longer kept (Expired); or the same request, whose
+ * lock ended without a result, so nobody knows whether it ran (Interrupted).
+ * Only Acquired runs anything. Over HTTP Mismatched is 422, and Outstanding,
+ * Expired and Interrupted are 409.
  *
  * Preconditions: none.
  *
@@ -39,4 +40,5 @@ enum Outcome
     case Outstanding;
     case Mismatched;
     case Expired;
+    case Interrupted;
 }

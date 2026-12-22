@@ -96,7 +96,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(23, self::types(), 'src/ holds the 23 types of SPEC-001 §2');
+        self::assertCount(24, self::types(), 'src/ holds the 24 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -398,7 +398,7 @@ final class SpecConformanceTest extends TestCase
 
         sort($exceptions);
         self::assertSame([
-            'ClaimNotAcquiredException', 'CorruptRecordException', 'InvalidKeyException', 'InvalidSettingException', 'StoreUnavailableException', 'TransactionRequiredException',
+            'ClaimNotAcquiredException', 'CorruptRecordException', 'InvalidKeyException', 'InvalidSettingException', 'StoreUnavailableException', 'TransactionBoundaryException',
         ], $exceptions, 'one final class per code (ADR-004)');
     }
 

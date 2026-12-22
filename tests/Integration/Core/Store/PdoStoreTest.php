@@ -4,22 +4,24 @@ declare(strict_types=1);
 
 namespace KaririCode\Idempotency\Tests\Integration\Core\Store;
 
+use DomainException;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\EntryCodec;
 use KaririCode\Idempotency\Core\Store\PdoStore;
 use KaririCode\Idempotency\Core\SystemClock;
 use KaririCode\Idempotency\Enum\Outcome;
+use KaririCode\Idempotency\Exception\ClaimNotAcquiredException;
 use KaririCode\Idempotency\Exception\CorruptRecordException;
 use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
-use KaririCode\Idempotency\Exception\TransactionRequiredException;
+use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use KaririCode\Idempotency\Tests\Support\ManualClock;
+use KaririCode\Idempotency\Tests\Support\UsesDatabases;
 use KaririCode\Idempotency\ValueObject\Claim;
 use KaririCode\Idempotency\ValueObject\Entry;
 use KaririCode\Idempotency\ValueObject\IdempotencyKey;
 use KaririCode\Idempotency\ValueObject\KeyFormat;
-use Override;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -36,7 +38,7 @@ use PHPUnit\Framework\TestCase;
  * are skipped; CI gives both.
  */
 #[CoversClass(PdoStore::class)]
-#[CoversClass(TransactionRequiredException::class)]
+#[CoversClass(TransactionBoundaryException::class)]
 #[UsesClass(EntryCodec::class)]
 #[UsesClass(SystemClock::class)]
 #[UsesClass(Entry::class)]
@@ -44,11 +46,14 @@ use PHPUnit\Framework\TestCase;
 #[UsesClass(Claim::class)]
 #[UsesClass(IdempotencyKey::class)]
 #[UsesClass(KeyFormat::class)]
+#[UsesClass(ClaimNotAcquiredException::class)]
 #[UsesClass(CorruptRecordException::class)]
 #[UsesClass(InvalidSettingException::class)]
 #[UsesClass(StoreUnavailableException::class)]
 final class PdoStoreTest extends TestCase
 {
+    use UsesDatabases;
+
     private const string TOKEN = '0123456789abcdef0123456789abcdef';
 
     private const string OTHER = 'ffffffffffffffffffffffffffffffff';
@@ -57,46 +62,6 @@ final class PdoStoreTest extends TestCase
 
     /** What a request took, so that its second transaction does not wait longer than a test should. */
     private const array SHORT_WAIT = ['pgsql' => "SET lock_timeout = '150ms'", 'mysql' => 'SET innodb_lock_wait_timeout = 1', 'sqlite' => 'PRAGMA busy_timeout = 50'];
-
-    private string $file;
-
-    private string $table;
-
-    /** @var array<string, PDO> */
-    private array $connections = [];
-
-    /** @return iterable<string, array{string}> */
-    public static function databases(): iterable
-    {
-        yield 'SQLite' => ['sqlite'];
-        yield 'PostgreSQL' => ['pgsql'];
-        yield 'MySQL or MariaDB' => ['mysql'];
-    }
-
-    #[Override]
-    protected function setUp(): void
-    {
-        $this->file = sys_get_temp_dir() . '/idempotency-' . bin2hex(random_bytes(6)) . '.sqlite';
-        $this->table = 'keys_' . bin2hex(random_bytes(6));
-    }
-
-    #[Override]
-    protected function tearDown(): void
-    {
-        foreach ($this->connections as $pdo) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-        }
-
-        foreach ($this->connections as $pdo) {
-            $pdo->exec('DROP TABLE IF EXISTS ' . $this->table);
-            $pdo->exec('DROP TABLE IF EXISTS ' . $this->table . '_books');
-        }
-
-        $this->connections = [];
-        @unlink($this->file);
-    }
 
     #[Test]
     #[DataProvider('databases')]
@@ -129,7 +94,7 @@ final class PdoStoreTest extends TestCase
         try {
             $store->claim('k', new Entry(self::TOKEN, 'f'), lockSeconds: 30);
             self::fail('a claim that commits before its effect');
-        } catch (TransactionRequiredException $refused) {
+        } catch (TransactionBoundaryException $refused) {
             self::assertSame(5521, $refused->getCode());
         }
 
@@ -192,32 +157,177 @@ final class PdoStoreTest extends TestCase
 
     #[Test]
     #[DataProvider('databases')]
-    public function aCommittedClaimWithoutAResultStaysUntilTheApplicationSettlesIt(string $driver): void
+    public function aRequestKilledInAnotherProcessIsSettledByThisOneAndNeverByTime(string $driver): void
+    {
+        $pdo = $this->database($driver);
+        $clock = new ManualClock('now');
+        $store = new PdoStore($pdo, $this->table, $clock);
+        $idempotency = new Idempotency($store, lockSeconds: 60);
+        $this->killAfterItsClaim($driver, 'order-key-0000-0007', 'order 7');
+        $this->killAfterItsClaim($driver, 'order-key-0000-0009', 'order 9');
+
+        $seven = fn(): Claim => $store->transactional(fn(): Claim => $this->begin($idempotency, 'order 7'));
+        $nine = static fn(): Claim => $store->transactional(static fn(): Claim => $idempotency->begin(new IdempotencyKey('order-key-0000-0009'), 'order 9', scope: 'tenant a'));
+
+        self::assertSame(Outcome::Outstanding, $seven()->outcome, 'its lock did not end: it may still be running');
+        self::assertSame([Outcome::Outstanding, null], [$this->recover($idempotency, 'order 7')?->outcome, $this->recover($idempotency, 'order 7')?->entry], 'so nobody may settle it');
+
+        $clock->advance(365 * 86_400 * self::SECOND);
+        $cut = $seven();
+        self::assertSame([Outcome::Interrupted, null], [$cut->outcome, $cut->entry], 'a year later nobody knows, and time gave nothing back');
+
+        try {
+            $idempotency->abandon($cut);
+            self::fail('a repeated request settled the first one');
+        } catch (ClaimNotAcquiredException) {
+            self::assertSame(2, $this->rows($pdo));
+        }
+
+        $recovered = $this->recover($idempotency, 'order 7');
+        self::assertNotNull($recovered);
+        self::assertSame(Outcome::Interrupted, $recovered->outcome);
+        self::assertTrue($idempotency->complete($recovered, 'book 1'), 'the application found the book');
+        self::assertSame([Outcome::Replayed, 'book 1'], [$seven()->outcome, $seven()->payload]);
+
+        $undone = $idempotency->recover(new IdempotencyKey('order-key-0000-0009'), 'order 9', scope: 'tenant a');
+        self::assertNotNull($undone);
+        self::assertTrue($idempotency->abandon($undone), 'the application found that nothing ran');
+        self::assertSame(Outcome::Acquired, $nine()->outcome, 'so the same request runs for the first time');
+    }
+
+    #[Test]
+    #[DataProvider('databases')]
+    public function recoveringReadsWhatHoldsAKeyAndClaimsNothing(string $driver): void
     {
         $pdo = $this->database($driver);
         $clock = new ManualClock();
         $store = new PdoStore($pdo, $this->table, $clock);
-        $idempotency = new Idempotency($store, lockSeconds: 1);
+        $idempotency = new Idempotency($store, ttlSeconds: 60, lockSeconds: 1);
+
+        self::assertNull($this->recover($idempotency, 'order 7'), 'nothing holds the key');
+        self::assertSame(0, $this->rows($pdo));
+
+        $claim = $store->transactional(fn(): Claim => $this->begin($idempotency, 'order 7'));
+        $clock->advance(self::SECOND - 1);
+        self::assertSame(Outcome::Outstanding, $this->recover($idempotency, 'order 7')?->outcome, 'the last microsecond of its lock');
+        $clock->advance(1);
+        self::assertSame(Outcome::Interrupted, $this->recover($idempotency, 'order 7')?->outcome);
+        self::assertSame(Outcome::Mismatched, $this->recover($idempotency, 'order 8')?->outcome, 'another request settles nothing');
+
+        $first = $this->recover($idempotency, 'order 7');
+        $second = $this->recover($idempotency, 'order 7');
+        self::assertNotNull($first);
+        self::assertNotNull($second);
+        self::assertTrue($idempotency->complete($first, 'book 1'));
+        self::assertFalse($idempotency->abandon($second), 'of two that settle it, the first one does');
+        self::assertFalse($idempotency->complete($claim, 'late'), 'and the request that was slow comes too late');
+        self::assertSame([Outcome::Replayed, 'book 1', null], [$this->recover($idempotency, 'order 7')?->outcome, $this->recover($idempotency, 'order 7')?->payload, $this->recover($idempotency, 'order 7')?->entry]);
+
+        $clock->advance(60 * self::SECOND);
+        self::assertSame(Outcome::Expired, $this->recover($idempotency, 'order 7')?->outcome);
+        self::assertSame(1, $this->rows($pdo));
+    }
+
+    #[Test]
+    #[DataProvider('databases')]
+    public function aKeyIsNotGivenBackWhereWhatItsRequestWroteCouldCommitWithoutIt(string $driver): void
+    {
+        $pdo = $this->database($driver);
+        $idempotency = new Idempotency(new PdoStore($pdo, $this->table));
 
         $pdo->beginTransaction();
-        $cut = $this->begin($idempotency, 'order 7');
-        $pdo->commit();
-        $clock->advance(365 * 86_400 * self::SECOND);
+        $claim = $this->begin($idempotency, 'order 7');
+        $this->addBook($pdo);
 
-        $pdo->beginTransaction();
-        self::assertSame(Outcome::Outstanding, $this->begin($idempotency, 'order 7')->outcome, 'the end of its lock frees nothing');
-        self::assertTrue($idempotency->complete($cut, 'book 1'), 'the application found the book');
-        self::assertSame(Outcome::Replayed, $this->begin($idempotency, 'order 7')->outcome);
-        $pdo->commit();
+        try {
+            $idempotency->abandon($claim);
+            self::fail('the book could commit without its key');
+        } catch (TransactionBoundaryException $refused) {
+            self::assertSame([5521, TransactionBoundaryException::releaseInside()->getMessage()], [$refused->getCode(), $refused->getMessage()]);
+        }
 
-        $pdo->beginTransaction();
-        $undone = $idempotency->begin(new IdempotencyKey('order-key-0000-0009'), 'order 9');
         $pdo->commit();
-        self::assertTrue($idempotency->abandon($undone), 'the application found no book');
+        self::assertSame([1, 1], [$this->rows($pdo), $this->books($pdo)], 'whoever commits anyway commits the key too');
+    }
 
-        $pdo->beginTransaction();
-        self::assertSame(Outcome::Acquired, $idempotency->begin(new IdempotencyKey('order-key-0000-0009'), 'order 9')->outcome);
-        $pdo->commit();
+    #[Test]
+    #[DataProvider('databases')]
+    public function transactionalCommitsWhatReturnsAndRollsBackWhatThrows(string $driver): void
+    {
+        $pdo = $this->database($driver);
+        $store = new PdoStore($pdo, $this->table);
+
+        self::assertSame('done', $store->transactional(function () use ($pdo): string {
+            $this->addBook($pdo);
+
+            return 'done';
+        }));
+        self::assertSame([1, false], [$this->books($pdo), $pdo->inTransaction()]);
+
+        try {
+            $store->transactional(function () use ($pdo): never {
+                $this->addBook($pdo);
+
+                throw new DomainException('a rule');
+            });
+        } catch (DomainException $rule) {
+            self::assertSame('a rule', $rule->getMessage());
+        }
+
+        self::assertSame([1, false], [$this->books($pdo), $pdo->inTransaction()]);
+
+        try {
+            $store->transactional(static function () use ($pdo): never {
+                $pdo->rollBack();
+
+                throw new DomainException('ended by itself');
+            });
+        } catch (DomainException $rule) {
+            self::assertSame('ended by itself', $rule->getMessage(), 'a transaction that is over is not rolled back again');
+        }
+    }
+
+    #[Test]
+    public function aRollbackThatFailsDoesNotHideWhatFailedFirst(): void
+    {
+        $lost = new class ('sqlite::memory:') extends PDO {
+            public function rollBack(): bool
+            {
+                throw new PDOException('the connection was lost');
+            }
+        };
+
+        try {
+            new PdoStore($lost, $this->table)->transactional(static fn(): never => throw new DomainException('a rule'));
+        } catch (DomainException $rule) {
+            self::assertSame(['a rule', 'the connection was lost'], [$rule->getMessage(), $rule->getPrevious()?->getMessage()]);
+        }
+
+        self::assertTrue($lost->inTransaction());
+    }
+
+    /** SQLite refuses to commit while another connection reads. */
+    #[Test]
+    #[TestWith([PDO::ERRMODE_EXCEPTION, 'failed a statement'])]
+    #[TestWith([PDO::ERRMODE_SILENT, 'refused a command'])]
+    public function aTransactionThatDoesNotCommitIsNotASuccess(int $mode, string $reason): void
+    {
+        $pdo = $this->database('sqlite');
+        $pdo->exec('PRAGMA busy_timeout = 0');
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, $mode);
+        $reader = $this->connect('sqlite');
+        $reader->beginTransaction();
+        self::assertSame(0, $this->books($reader));
+
+        try {
+            new PdoStore($pdo, $this->table)->transactional(fn() => $this->addBook($pdo));
+            self::fail('the book did not commit');
+        } catch (StoreUnavailableException $refused) {
+            self::assertStringContainsString($reason, $refused->getMessage());
+        }
+
+        $reader->commit();
+        self::assertSame([false, 0], [$pdo->inTransaction(), $this->books($pdo)]);
     }
 
     #[Test]
@@ -235,17 +345,17 @@ final class PdoStoreTest extends TestCase
         $pdo->beginTransaction();
         $store->claim('k', $pending, lockSeconds: 30);
         $store->claim('neighbour', $pending, lockSeconds: 30);
+        $pdo->commit();
 
         self::assertFalse($store->complete('k', $other->completedWith('x'), ttlSeconds: 60), 'another token');
         self::assertFalse($store->release('k', $other));
         self::assertTrue($store->complete('k', $pending->completedWith('first'), ttlSeconds: 60));
         self::assertFalse($store->complete('k', $pending->completedWith('second'), ttlSeconds: 60), 'a completed key keeps its result');
         self::assertFalse($store->release('k', $pending));
-        self::assertEquals($pending->completedWith('first'), $store->claim('k', $other, lockSeconds: 30));
-        self::assertEquals($pending, $store->claim('neighbour', $other, lockSeconds: 30), 'the other key did not change');
+        self::assertEquals($pending->completedWith('first'), $store->held('k'));
+        self::assertEquals($pending, $store->held('neighbour'), 'the other key did not change');
         self::assertTrue($store->release('neighbour', $pending));
-        self::assertNull($store->claim('neighbour', $other, lockSeconds: 30));
-        $pdo->commit();
+        self::assertNull($store->held('neighbour'));
     }
 
     #[Test]
@@ -455,61 +565,27 @@ final class PdoStoreTest extends TestCase
         PdoStore::createTable('oci');
     }
 
+    private function killAfterItsClaim(string $driver, string $key, string $fingerprint): void
+    {
+        $process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/Support/cut-off.php', $this->dsn($driver), $this->user($driver) ?? '', $this->table, $key, $fingerprint, 'tenant a'], [1 => ['pipe', 'w'], 2 => STDERR], $pipes);
+        self::assertIsResource($process);
+        self::assertSame('Acquired', stream_get_contents($pipes[1]));
+
+        do {
+            $status = proc_get_status($process);
+        } while ($status['running']);
+
+        self::assertSame([true, 9], [$status['signaled'], $status['termsig']], 'the process was killed');
+    }
+
+    /** @phpstan-impure */
+    private function recover(Idempotency $idempotency, string $fingerprint): ?Claim
+    {
+        return $idempotency->recover(new IdempotencyKey('order-key-0000-0007'), $fingerprint, scope: 'tenant a');
+    }
+
     private function begin(Idempotency $idempotency, string $fingerprint): Claim
     {
         return $idempotency->begin(new IdempotencyKey('order-key-0000-0007'), $fingerprint, scope: 'tenant a');
-    }
-
-    /** A connection to a database that has the table of the store and one that an effect changes. */
-    private function database(string $driver): PDO
-    {
-        $pdo = $this->connect($driver);
-        $pdo->exec(PdoStore::createTable($driver, $this->table));
-        $pdo->exec('CREATE TABLE ' . $this->table . '_books (title VARCHAR(20))' . ($driver === 'mysql' ? ' ENGINE=InnoDB' : ''));
-
-        return $pdo;
-    }
-
-    private function connect(string $driver): PDO
-    {
-        $dsn = $driver === 'sqlite' ? 'sqlite:' . $this->file : (string) getenv('IDEMPOTENCY_' . strtoupper($driver));
-
-        if ($dsn === '') {
-            self::markTestSkipped('IDEMPOTENCY_' . strtoupper($driver) . ' names no database');
-        }
-
-        $user = getenv('IDEMPOTENCY_' . strtoupper($driver) . '_USER');
-
-        return $this->connections[$driver . count($this->connections)] = new PDO($dsn, $user === false ? null : $user);
-    }
-
-    private function addBook(PDO $pdo): void
-    {
-        $pdo->exec("INSERT INTO {$this->table}_books (title) VALUES ('Iracema')");
-    }
-
-    private function books(PDO $pdo): int
-    {
-        return count(self::column($pdo, "SELECT title FROM {$this->table}_books"));
-    }
-
-    private function rows(PDO $pdo): int
-    {
-        return count(self::column($pdo, "SELECT key_hash FROM {$this->table}"));
-    }
-
-    /** @return list<mixed> */
-    private function keysWithAPayload(PDO $pdo): array
-    {
-        return self::column($pdo, "SELECT key_hash FROM {$this->table} WHERE payload IS NOT NULL");
-    }
-
-    /** @return list<mixed> */
-    private static function column(PDO $pdo, string $sql): array
-    {
-        $statement = $pdo->query($sql);
-        self::assertNotFalse($statement);
-
-        return array_values($statement->fetchAll(PDO::FETCH_COLUMN));
     }
 }
