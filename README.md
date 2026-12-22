@@ -424,8 +424,8 @@ try {
 ## Conformance
 
 This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
-ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). The v1.0.0 release
-quality record is
+ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). The quality
+record of 1.1.0 is
 [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
 
 | Standard | Declared in `composer.json` |
@@ -447,6 +447,7 @@ requirements the package touches, with the tests behind them:
 |---|---|
 | PHP | 8.4, 8.5 |
 | Redis | 5.0 and later, with ext-redis 6.0 and later |
+| SQL, through PDO | PostgreSQL, MySQL and MariaDB, and SQLite 3.24 and later. CI runs PostgreSQL 16 and 17, MySQL 8.4 and MariaDB 10.11 |
 | PSR | PSR-7 2.0, PSR-15 1.0, PSR-17 1.1, PSR-20 1.0 |
 
 Releases follow Semantic Versioning: the `@api` types keep their signatures

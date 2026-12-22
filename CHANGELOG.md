@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-22
+
+A store in the database of the application, so that a key commits with the
+effect it guards, and time never runs an effect again (ADR-006). A caller of
+1.0 with `RedisStore` or `InMemoryStore` changes nothing, but for a `match`
+over `Outcome` without a default, which needs the two new cases.
+
 ### Added
 
 - `Core\Store\PdoStore` keeps the keys in the database of the application, in
@@ -32,6 +39,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Use `kariricode/http` to exercise the PSR-17 boundary in tests, examples and
   the request workload. Keep the runtime dependencies and public PSR contracts
   unchanged. Document a runnable installation and an authenticated scope.
+
+## [1.0.1] — 2026-12-21
+
+### Changed
+
+- SECURITY.md: private vulnerability reports go to security@kariricode.org,
+  and the boundaries of the policy are stated. Documentation only; no runtime
+  changes.
 
 ## [1.0.0] — 2026-12-18
 
@@ -63,5 +78,7 @@ that knows no HTTP and an atomic store (ADR-001 to ADR-005).
   class per code.
 - The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
 
-[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.0
+[1.0.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.1
 [1.0.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.0

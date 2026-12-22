@@ -1,7 +1,7 @@
-# SPEC-001 — kariricode/idempotency 1.0.0
+# SPEC-001 — kariricode/idempotency 1.1.0
 
 **Status:** Accepted
-**Date:** 2026-12-18
+**Date:** 2026-12-18, revised 2026-12-22 for 1.1.0
 **Specification:** KaririCode Specification 4.8.1, ARFA 1.3 level 1
 
 The normative behaviour of the package. "MUST" and "MUST NOT" are used as in
