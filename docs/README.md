@@ -1,6 +1,6 @@
 # KaririCode\Idempotency — Documentation
 
-Where each decision about `kariricode/idempotency` 1.0.0 is written down, and how to verify it. The package follows KaririCode Specification 4.8.1 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
+Where each decision about `kariricode/idempotency` 1.1.0 is written down, and how to verify it. The package follows KaririCode Specification 4.8.1 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
 
 ## Architecture
 
@@ -38,7 +38,7 @@ Where each decision about `kariricode/idempotency` 1.0.0 is written down, and ho
 | [ADR-005](adr/ADR-005-instruction-lane.md) | How the speed of the request path is kept, with an instruction lane |
 | [ADR-006](adr/ADR-006-a-store-in-the-transaction-of-the-effect.md) | How a key commits with its effect, why time ends no key, and how another process recovers a request that was cut off |
 | [SPEC-001](spec/SPEC-001-idempotency.md) | Normative behaviour: the types, the claims, the stores, the HTTP edge and the known limits |
-| [QD-V480](quality/QD-V480-COMPLIANCE.md) | Specification 4.8.1 gate evidence, with its status |
+| [QD-V480](quality/QD-V480-COMPLIANCE.md) | Measured gate results of 1.1.0 against Specification 4.8.1 |
 | [SECURITY](../SECURITY.md) | How to report a vulnerability; the threat model and the ASVS map |
 
 ## ARFA 1.3 — declared level 1
@@ -56,16 +56,16 @@ Where each decision about `kariricode/idempotency` 1.0.0 is written down, and ho
 ```text
 kariricode-idempotency/
 ├── src/                     the roles of Specification §31
-│   ├── Contract/            IdempotencyStore
+│   ├── Contract/            IdempotencyStore, TransactionalStore
 │   ├── Core/                Idempotency, SystemClock (@internal)
-│   │   └── Store/           InMemoryStore, RedisStore, EntryCodec (@internal)
+│   │   └── Store/           InMemoryStore, RedisStore, PdoStore, EntryCodec (@internal)
 │   ├── Enum/                Outcome
-│   ├── Exception/           IdempotencyCode, IdempotencyException and five final exceptions
+│   ├── Exception/           IdempotencyCode, IdempotencyException and six final exceptions
 │   ├── Integration/Http/    IdempotencyMiddleware, KeyField and ResponseRecord (@internal)
 │   └── ValueObject/         KeyFormat, IdempotencyKey, Entry, Claim
 ├── tests/
 │   ├── Unit/                the claims, the memory store, the codecs, the field, the middleware, the exceptions
-│   ├── Integration/         RedisStore against a Redis server
+│   ├── Integration/         RedisStore against Redis, PdoStore against SQLite, PostgreSQL, MySQL and MariaDB
 │   ├── Conformance/         Specification 4.8.1 rules over src/, §30 and §31, the code block registry
 │   └── Support/             a clock the tests move, a handler that counts
 ├── tools/quality/           the lane idempotency-http and its baseline
@@ -77,7 +77,7 @@ kariricode-idempotency/
 ```bash
 composer check                         # every gate, in CI order
 kcode test --testsuite=unit            # the behaviour
-kcode test --testsuite=integration     # RedisStore, with REDIS_HOST and REDIS_PORT
+kcode test --testsuite=integration     # RedisStore with REDIS_HOST and REDIS_PORT; PdoStore with IDEMPOTENCY_PGSQL and IDEMPOTENCY_MYSQL
 kcode test --testsuite=conformance     # Specification 4.8.1 over src/, §30, §31 and the registry
 kcode docs:examples:run                # the PHP examples of the README
 composer perf-cachegrind               # the lane idempotency-http, with Valgrind

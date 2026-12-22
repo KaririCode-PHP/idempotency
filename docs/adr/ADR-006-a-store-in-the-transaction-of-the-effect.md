@@ -1,6 +1,6 @@
 # ADR-006 — A Store in the Transaction of the Effect
 
-**Status:** Accepted
+**Status:** Accepted (1.1.0)
 **Date:** 2026-12-22
 
 ## Context
