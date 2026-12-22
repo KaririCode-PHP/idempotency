@@ -30,8 +30,10 @@ together or not at all. Two rules keep it so, each refused with
 - `release()` runs only outside one, or it would delete the key and let the
   effect commit without it. Inside, the way back is to roll back.
 
-`transactional()` commits what returns and rolls back what throws, and a
-commit that fails is never a success.
+`transactional()` commits what returns and rolls back what throws. A commit
+that fails is never a success, and a rollback that fails is what fails, with
+the first failure as its cause: the middleware then answers no 409, which a
+client would read as "nothing happened".
 
 **The middleware.** It takes the transaction as a closure, such as
 `PdoStore::transactional()` or the `transactional()` of kariricode/orm, and
@@ -47,7 +49,8 @@ refused when the middleware is built.
 After it `begin()` answers `Outcome::Expired`, whatever time passed.
 `lockSeconds` says how long a request that committed its claim first can take.
 After it, without a result, `begin()` answers `Outcome::Interrupted`: nobody
-knows whether the request ran, and it does not run again.
+knows whether the request ran, and it does not run again. The end of a lock
+says that the time passed. It is no proof that the effect did not happen.
 
 **Recovery is a step of its own.** `Idempotency::recover()` takes the key, the
 request and the scope, and needs nothing that the first process had in memory,

@@ -12,11 +12,14 @@ use KaririCode\Idempotency\Core\Store\EntryCodec;
 use KaririCode\Idempotency\Core\Store\PdoStore;
 use KaririCode\Idempotency\Core\SystemClock;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
+use KaririCode\Idempotency\Exception\StoreUnavailableException;
 use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
 use KaririCode\Idempotency\Integration\Http\KeyField;
 use KaririCode\Idempotency\Integration\Http\ResponseRecord;
 use KaririCode\Idempotency\Tests\Support\CountingHandler;
+use KaririCode\Idempotency\Tests\Support\LostConnection;
+use KaririCode\Idempotency\Tests\Support\SilentConnection;
 use KaririCode\Idempotency\Tests\Support\UsesDatabases;
 use KaririCode\Idempotency\ValueObject\Claim;
 use KaririCode\Idempotency\ValueObject\Entry;
@@ -27,6 +30,7 @@ use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -39,6 +43,7 @@ use Psr\Http\Message\ServerRequestInterface;
 #[CoversClass(IdempotencyMiddleware::class)]
 #[CoversClass(TransactionBoundaryException::class)]
 #[UsesClass(InvalidSettingException::class)]
+#[UsesClass(StoreUnavailableException::class)]
 #[UsesClass(PdoStore::class)]
 #[UsesClass(EntryCodec::class)]
 #[UsesClass(SystemClock::class)]
@@ -140,6 +145,33 @@ final class IdempotencyMiddlewareTest extends TestCase
         }
 
         self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);
+    }
+
+    /**
+     * The handler wrote and answered 409, and the write was not undone: the
+     * client must not read "try again" as "nothing happened".
+     *
+     * @param class-string<PDO> $connection
+     */
+    #[Test]
+    #[TestWith([LostConnection::class])]
+    #[TestWith([SilentConnection::class])]
+    public function anAnswerThatIsNotKeptDoesNotLeaveWhenItsTransactionDidNotRollBack(string $connection): void
+    {
+        $pdo = new $connection('sqlite::memory:');
+        $pdo->exec(PdoStore::createTable('sqlite', $this->table));
+        $pdo->exec("CREATE TABLE {$this->table}_books (title VARCHAR(20))");
+        $store = new PdoStore($pdo, $this->table);
+        $handler = $this->writing($pdo, 409);
+
+        try {
+            $this->middleware($store, $store->transactional(...))->process($this->post(), $handler);
+            self::fail('the client read 409, and the book is still there');
+        } catch (StoreUnavailableException $failure) {
+            self::assertSame(5540, $failure->getCode());
+        }
+
+        self::assertSame([1, 1, 1], [$handler->calls, $this->books($pdo), $this->rows($pdo)], 'and whoever commits it commits its key');
     }
 
     #[Test]

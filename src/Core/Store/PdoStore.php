@@ -18,7 +18,6 @@ use PDO;
 use PDOException;
 use PDOStatement;
 use Psr\Clock\ClockInterface;
-use Throwable;
 
 // ── Service: PdoStore ────────────────────────────────────────────────
 // The keys in the database of the application, in its transaction.
@@ -101,7 +100,10 @@ final readonly class PdoStore implements TransactionalStore
 
     /**
      * Runs $work in a transaction of the connection: commits it when $work
-     * returns, and rolls it back when $work throws.
+     * returns, and rolls it back when $work throws. When it does not roll
+     * back, that is what fails, with what $work threw as its first cause: a
+     * caller that expected its own failure must not take what was written as
+     * undone.
      *
      * @template T
      *
@@ -109,7 +111,7 @@ final readonly class PdoStore implements TransactionalStore
      *
      * @return T
      *
-     * @throws IdempotencyException 5540 for a transaction that did not begin or did not commit
+     * @throws IdempotencyException 5540 for a transaction that did not begin, did not commit or did not roll back
      */
     public function transactional(Closure $work): mixed
     {
@@ -120,13 +122,10 @@ final readonly class PdoStore implements TransactionalStore
             self::step($this->pdo->commit(...));
 
             return $result;
-        } catch (Throwable $failure) {
-            try {
-                if ($this->pdo->inTransaction()) {
-                    $this->pdo->rollBack();
-                }
-            } finally {
-                throw $failure;
+        } finally {
+            // A commit leaves no transaction. PHP keeps the failure in flight as the last cause of what this throws.
+            if ($this->pdo->inTransaction()) {
+                self::step($this->pdo->rollBack(...));
             }
         }
     }
@@ -248,7 +247,7 @@ final readonly class PdoStore implements TransactionalStore
     }
 
     /**
-     * @param Closure(): bool $step one that begins or commits a transaction
+     * @param Closure(): bool $step one that begins, commits or rolls back a transaction
      *
      * @throws IdempotencyException 5540 for a step that failed, on a connection that throws and on one that does not
      */

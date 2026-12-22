@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Idempotency\Tests\Integration\Core\Store;
 
+use Closure;
 use DomainException;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\EntryCodec;
@@ -16,7 +17,9 @@ use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
 use KaririCode\Idempotency\Exception\TransactionBoundaryException;
+use KaririCode\Idempotency\Tests\Support\LostConnection;
 use KaririCode\Idempotency\Tests\Support\ManualClock;
+use KaririCode\Idempotency\Tests\Support\SilentConnection;
 use KaririCode\Idempotency\Tests\Support\UsesDatabases;
 use KaririCode\Idempotency\ValueObject\Claim;
 use KaririCode\Idempotency\ValueObject\Entry;
@@ -287,20 +290,28 @@ final class PdoStoreTest extends TestCase
         }
     }
 
+    /** @param class-string<PDO> $connection */
     #[Test]
-    public function aRollbackThatFailsDoesNotHideWhatFailedFirst(): void
+    #[TestWith([LostConnection::class, 'failed a statement', 2])]
+    #[TestWith([SilentConnection::class, 'refused a command', 1])]
+    public function aRollbackThatFailsIsWhatFailsAndKeepsItsFirstCause(string $connection, string $reason, int $causes): void
     {
-        $lost = new class ('sqlite::memory:') extends PDO {
-            public function rollBack(): bool
-            {
-                throw new PDOException('the connection was lost');
-            }
-        };
+        $lost = new $connection('sqlite::memory:');
+        $rule = new DomainException('a rule');
 
         try {
-            new PdoStore($lost, $this->table)->transactional(static fn(): never => throw new DomainException('a rule'));
-        } catch (DomainException $rule) {
-            self::assertSame(['a rule', 'the connection was lost'], [$rule->getMessage(), $rule->getPrevious()?->getMessage()]);
+            new PdoStore($lost, $this->table)->transactional(self::failing($rule));
+            self::fail('what was written may still be there');
+        } catch (StoreUnavailableException $failure) {
+            self::assertStringContainsString($reason, $failure->getMessage());
+            $chain = [];
+
+            for ($cause = $failure->getPrevious(); $cause !== null; $cause = $cause->getPrevious()) {
+                $chain[] = $cause;
+            }
+
+            self::assertCount($causes, $chain);
+            self::assertSame($rule, end($chain));
         }
 
         self::assertTrue($lost->inTransaction());
@@ -587,5 +598,11 @@ final class PdoStoreTest extends TestCase
     private function begin(Idempotency $idempotency, string $fingerprint): Claim
     {
         return $idempotency->begin(new IdempotencyKey('order-key-0000-0007'), $fingerprint, scope: 'tenant a');
+    }
+
+    /** @return Closure(): string */
+    private static function failing(DomainException $rule): Closure
+    {
+        return static fn(): string => throw $rule;
     }
 }
