@@ -35,6 +35,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
 
 /**
  * SPEC-001 §5: what a handler wrote commits with its key and its response, or
@@ -211,6 +212,7 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame([1, 1, 1], [$handler->calls, $this->books($pdo), $this->rows($pdo)], 'and whoever commits it commits its key');
     }
 
+    /** Over the transaction of the store, and over one that knows nothing of keys. */
     #[Test]
     #[DataProvider('databases')]
     public function aHandlerThatEndsTheTransactionOfItsKeyIsNotAnsweredAsASuccess(string $driver): void
@@ -224,15 +226,31 @@ final class IdempotencyMiddlewareTest extends TestCase
 
             return new HttpFactory()->createResponse(201);
         });
+        $plain = static function (Closure $work) use ($pdo): ResponseInterface {
+            $pdo->beginTransaction();
 
-        try {
-            $this->middleware($store, $store->transactional(...))->process($this->post(), $handler);
-            self::fail('the book could commit without its key');
-        } catch (TransactionBoundaryException $refused) {
-            self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+            try {
+                $response = $work();
+                $pdo->commit();
+
+                return $response;
+            } catch (Throwable $failure) {
+                $pdo->rollBack();
+
+                throw $failure;
+            }
+        };
+
+        foreach ([$store->transactional(...), $plain] as $transaction) {
+            try {
+                $this->middleware($store, $transaction)->process($this->post(), $handler);
+                self::fail('the book could commit without its key');
+            } catch (TransactionBoundaryException $refused) {
+                self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+            }
+
+            self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);
         }
-
-        self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);
     }
 
     #[Test]
