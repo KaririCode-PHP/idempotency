@@ -56,6 +56,11 @@ final class TransactionBoundaryException extends ConfigurationException implemen
         return new self('A key is not given back inside a transaction, where what its request wrote could commit without it: roll the transaction back.');
     }
 
+    public static function endedByTheWork(): self
+    {
+        return new self('The work ended the transaction of its keys, or the database did and the work went on. What it wrote after that may be committed, so the keys stay without a result.');
+    }
+
     public static function keyLost(): self
     {
         return new self('The request ended the transaction of its key, so its response cannot be kept with what it wrote.');

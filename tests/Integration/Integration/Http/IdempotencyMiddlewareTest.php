@@ -35,6 +35,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
 
 /**
  * SPEC-001 §5: what a handler wrote commits with its key and its response, or
@@ -107,6 +108,43 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame([0, 0, false], [$this->books($pdo), $this->rows($pdo), $pdo->inTransaction()]);
     }
 
+    /** @return iterable<string, array{string, int, int}> the database, the first answer, and how many books there are after it */
+    public static function transactionsThatEndUnderTheHandler(): iterable
+    {
+        foreach ([201, 409] as $status) {
+            yield "{$status} on SQLite" => ['sqlite', $status, 1];
+            yield "{$status} on PostgreSQL" => ['pgsql', $status, 1];
+            yield "{$status} on MySQL or MariaDB" => ['mysql', $status, 0];
+        }
+    }
+
+    /** The handler goes on after its transaction is over, as one that takes a deadlock for a passing failure. */
+    #[Test]
+    #[DataProvider('transactionsThatEndUnderTheHandler')]
+    public function whatIsWrittenAfterTheTransactionEndedIsNotWrittenTwice(string $driver, int $status, int $books): void
+    {
+        $pdo = $this->database($driver);
+        $store = new PdoStore($pdo, $this->table);
+        $middleware = $this->middleware($store, $store->transactional(...));
+        $handler = new CountingHandler(function (ServerRequestInterface $request, int $calls) use ($pdo, $status): ResponseInterface {
+            $calls === 1 && $pdo->exec('ROLLBACK');
+            $this->addBook($pdo);
+
+            return new HttpFactory()->createResponse($calls === 1 ? $status : 201);
+        });
+
+        try {
+            self::assertSame([409, 0], [$middleware->process($this->post(), $handler)->getStatusCode(), $books], 'an answer that says "try again" leaves only when nothing stays');
+        } catch (TransactionBoundaryException) {
+            self::assertSame($books, $this->books($pdo));
+        }
+
+        $again = $middleware->process($this->post(), $handler);
+
+        self::assertSame($books === 0 ? 201 : 409, $again->getStatusCode());
+        self::assertSame([1, 1], [$this->books($pdo), $this->rows($pdo)]);
+    }
+
     #[Test]
     #[DataProvider('databases')]
     public function whatWasWrittenBeforeAnAnswerThatIsKeptCommitsWithItsKeyOnce(string $driver): void
@@ -174,6 +212,7 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame([1, 1, 1], [$handler->calls, $this->books($pdo), $this->rows($pdo)], 'and whoever commits it commits its key');
     }
 
+    /** Over the transaction of the store, and over one that knows nothing of keys. */
     #[Test]
     #[DataProvider('databases')]
     public function aHandlerThatEndsTheTransactionOfItsKeyIsNotAnsweredAsASuccess(string $driver): void
@@ -187,15 +226,32 @@ final class IdempotencyMiddlewareTest extends TestCase
 
             return new HttpFactory()->createResponse(201);
         });
+        $plain = static function (Closure $work) use ($pdo): ResponseInterface {
+            $pdo->beginTransaction();
 
-        try {
-            $this->middleware($store, $store->transactional(...))->process($this->post(), $handler);
-            self::fail('the book could commit without its key');
-        } catch (TransactionBoundaryException $refused) {
-            self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+            try {
+                $response = $work();
+                self::assertInstanceOf(ResponseInterface::class, $response);
+                $pdo->commit();
+
+                return $response;
+            } catch (Throwable $failure) {
+                $pdo->rollBack();
+
+                throw $failure;
+            }
+        };
+
+        foreach ([$store->transactional(...), $plain] as $transaction) {
+            try {
+                $this->middleware($store, $transaction)->process($this->post(), $handler);
+                self::fail('the book could commit without its key');
+            } catch (TransactionBoundaryException $refused) {
+                self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+            }
+
+            self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);
         }
-
-        self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);
     }
 
     #[Test]

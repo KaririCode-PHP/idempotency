@@ -285,9 +285,206 @@ final class PdoStoreTest extends TestCase
 
                 throw new DomainException('ended by itself');
             });
-        } catch (DomainException $rule) {
-            self::assertSame('ended by itself', $rule->getMessage(), 'a transaction that is over is not rolled back again');
+        } catch (TransactionBoundaryException $over) {
+            self::assertStringContainsString('ended the transaction', $over->getMessage(), 'nobody knows what a work like that left');
+            self::assertSame('ended by itself', $over->getPrevious()?->getMessage());
         }
+
+        self::assertSame([1, 0, false], [$this->books($pdo), $this->rows($pdo), $pdo->inTransaction()]);
+    }
+
+    /**
+     * The transaction ends and its work goes on, as when a database rolls back
+     * a deadlock and the work takes it for a passing failure. MySQL writes the
+     * rest in another transaction, which is rolled back. The others commit each
+     * statement by itself, so the key stays, without a result.
+     */
+    #[Test]
+    #[DataProvider('databases')]
+    public function aWorkThatOutlivesItsTransactionNeverRunsTwice(string $driver): void
+    {
+        $pdo = $this->database($driver);
+        $store = new PdoStore($pdo, $this->table);
+        $idempotency = new Idempotency($store);
+        $runs = 0;
+        $order = function () use ($pdo, $idempotency, &$runs): Claim {
+            $claim = $this->begin($idempotency, 'order 7');
+
+            if ($claim->outcome === Outcome::Acquired) {
+                ++$runs === 1 && $pdo->exec('ROLLBACK');
+                $this->addBook($pdo);
+
+                return $idempotency->complete($claim, 'book 1') ? $claim : throw new DomainException('the key is gone');
+            }
+
+            return $claim;
+        };
+
+        try {
+            $store->transactional($order);
+            self::fail('the key was not kept with its book');
+        } catch (DomainException|TransactionBoundaryException $failure) {
+            self::assertSame($driver === 'mysql' ? DomainException::class : TransactionBoundaryException::class, $failure::class);
+        }
+
+        $other = $this->connect($driver);
+        self::assertSame($driver === 'mysql' ? [0, 0] : [1, 1], [$this->books($other), $this->rows($other)]);
+
+        self::assertSame($driver === 'mysql' ? Outcome::Acquired : Outcome::Interrupted, $store->transactional($order)->outcome);
+        self::assertSame([1, 1], [$this->books($other), $this->rows($other)], 'one book, whatever the first one left');
+    }
+
+    #[Test]
+    public function everyKeyOfAWorkThatEndedItsTransactionStays(): void
+    {
+        $pdo = $this->database('sqlite');
+        $store = new PdoStore($pdo, $this->table);
+        $keys = [new IdempotencyKey('order-key-0000-0007'), new IdempotencyKey('order-key-0000-0008')];
+
+        try {
+            $store->transactional(static function () use ($pdo, $store, $keys): void {
+                foreach ($keys as $key) {
+                    new Idempotency($store)->begin($key, 'order 7', scope: 'tenant a');
+                }
+
+                $pdo->rollBack();
+            });
+            self::fail('its keys were taken for kept');
+        } catch (TransactionBoundaryException) {
+            self::assertSame([0, 0], self::column($pdo, "SELECT locked_until - claimed_at FROM {$this->table}"), 'and nobody waits for a lock');
+        }
+
+        foreach ($keys as $key) {
+            self::assertSame(Outcome::Interrupted, new Idempotency($store)->recover($key, 'order 7', scope: 'tenant a')?->outcome);
+        }
+    }
+
+    /** The work swallows a failure that cost it its key, and returns as if nothing had happened. */
+    #[Test]
+    #[TestWith(['mysql', 'ROLLBACK', TransactionBoundaryException::class])]
+    #[TestWith(['pgsql', 'INSERT INTO a_table_that_is_not_there VALUES (1)', StoreUnavailableException::class])]
+    public function nothingCommitsWithoutTheKeysThatItsWorkClaimed(string $driver, string $statement, string $failure): void
+    {
+        $pdo = $this->database($driver);
+        $store = new PdoStore($pdo, $this->table);
+
+        try {
+            $store->transactional(function () use ($pdo, $store, $statement): void {
+                $this->begin(new Idempotency($store), 'order 7');
+
+                try {
+                    $pdo->exec($statement);
+                    $this->addBook($pdo);
+                } catch (PDOException) {
+                    // As a work that takes the failure for one of the statement alone.
+                }
+            });
+            self::fail('it was taken for a success');
+        } catch (IdempotencyException $refused) {
+            self::assertSame($failure, $refused::class);
+        }
+
+        self::assertSame([0, 0, false], [$this->books($pdo), $this->rows($pdo), $pdo->inTransaction()]);
+    }
+
+    /** The one that waits for the key gets it at the deadlock, while the first one still writes. */
+    #[Test]
+    public function aDeadlockThatTheWorkIgnoresLeavesTheEffectToTheRequestThatWaited(): void
+    {
+        $pdo = $this->database('mysql');
+        $stock = $this->table . '_stock';
+        $pdo->exec("CREATE TABLE {$stock} (id INTEGER PRIMARY KEY, taken INTEGER NOT NULL) ENGINE=InnoDB");
+        $pdo->exec("INSERT INTO {$stock} VALUES " . implode(',', array_map(static fn(int $id): string => "({$id}, 0)", range(1, 50))));
+        $idempotency = new Idempotency($store = new PdoStore($pdo, $this->table));
+        $rival = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/Support/rival.php', $this->dsn('mysql'), $this->user('mysql') ?? '', $this->table, 'order-key-0000-0007', 'order 7', 'tenant a'], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
+        self::assertIsResource($rival);
+        self::assertSame("holds\n", fgets($pipes[1]));
+
+        try {
+            $store->transactional(function () use ($pdo, $idempotency, $stock, $pipes): Claim {
+                $claim = $this->begin($idempotency, 'order 7');
+                fwrite($pipes[0], "go\n");
+                $this->waitForTheRival();
+
+                try {
+                    $pdo->exec("UPDATE {$stock} SET taken = taken + 1 WHERE id = 2");
+                } catch (PDOException $deadlock) {
+                    self::assertSame(1213, $deadlock->errorInfo[1] ?? null);
+                }
+
+                $this->addBook($pdo);
+
+                return $idempotency->complete($claim, 'the book of the first') ? $claim : throw new DomainException('the key is gone');
+            });
+            self::fail('the key was of the other one');
+        } catch (DomainException $gone) {
+            self::assertSame('the key is gone', $gone->getMessage());
+        }
+
+        self::assertSame('Acquired', stream_get_contents($pipes[1]));
+        self::assertSame(0, proc_close($rival));
+        self::assertSame([1, 1], [$this->books($pdo), $this->rows($pdo)]);
+        self::assertSame('the book of the rival', $store->transactional(fn(): Claim => $this->begin($idempotency, 'order 7'))->payload);
+    }
+
+    #[Test]
+    #[DataProvider('databases')]
+    public function aTransactionThatWasOpenBeforeIsLeftAsItIs(string $driver): void
+    {
+        $pdo = $this->database($driver);
+        $pdo->beginTransaction();
+        $this->addBook($pdo);
+
+        try {
+            new PdoStore($pdo, $this->table)->transactional(static fn(): never => throw new DomainException('it ran'));
+        } catch (StoreUnavailableException $open) {
+            self::assertStringContainsString('failed a statement', $open->getMessage());
+        }
+
+        $other = $this->connect($driver);
+        self::assertSame([true, 0], [$pdo->inTransaction(), $this->books($other)]);
+        $pdo->commit();
+        self::assertSame(1, $this->books($other));
+    }
+
+    /** Turning autocommit on commits what is open, so it stays off after a rollback that failed. */
+    #[Test]
+    #[TestWith([LostConnection::class])]
+    #[TestWith([SilentConnection::class])]
+    public function whatWasNotRolledBackIsNotCommittedByTheStore(string $connection): void
+    {
+        $pdo = $this->database('mysql');
+        $stuck = $connection === LostConnection::class ? new LostConnection($this->dsn('mysql'), $this->user('mysql')) : new SilentConnection($this->dsn('mysql'), $this->user('mysql'));
+
+        try {
+            new PdoStore($stuck, $this->table)->transactional(function () use ($stuck): never {
+                $this->addBook($stuck);
+
+                throw new DomainException('a rule');
+            });
+        } catch (StoreUnavailableException) {
+            self::assertTrue($stuck->inTransaction());
+        }
+
+        self::assertSame(0, $this->books($pdo));
+    }
+
+    #[Test]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function theConnectionCommitsAsItDidBefore(bool $automatic): void
+    {
+        $pdo = $this->database('mysql');
+        $pdo->setAttribute(PDO::ATTR_AUTOCOMMIT, $automatic);
+        $during = null;
+
+        new PdoStore($pdo, $this->table)->transactional(static function () use ($pdo, &$during): void {
+            $during = $pdo->getAttribute(PDO::ATTR_AUTOCOMMIT);
+        });
+
+        self::assertSame([false, $automatic], [(bool) $during, (bool) $pdo->getAttribute(PDO::ATTR_AUTOCOMMIT)]);
+        $this->addBook($pdo);
+        self::assertSame($automatic ? 1 : 0, $this->books($this->connect('mysql')));
     }
 
     /** @param class-string<PDO> $connection */
@@ -587,6 +784,24 @@ final class PdoStoreTest extends TestCase
         } while ($status['running']);
 
         self::assertSame([true, 9], [$status['signaled'], $status['termsig']], 'the process was killed');
+    }
+
+    /** Returns when the rival asks for the key, which it has to wait for. */
+    private function waitForTheRival(): void
+    {
+        $watch = $this->connect('mysql');
+        $asks = function () use ($watch): bool {
+            $running = $watch->query('SHOW FULL PROCESSLIST');
+            self::assertNotFalse($running);
+
+            return array_any($running->fetchAll(PDO::FETCH_COLUMN, 7), fn(mixed $statement): bool => is_string($statement) && str_starts_with($statement, "INSERT IGNORE INTO {$this->table} "));
+        };
+
+        for ($tries = 0; $tries < 100 && !$asks(); ++$tries) {
+            usleep(20_000);
+        }
+
+        usleep(100_000);
     }
 
     /** @phpstan-impure */

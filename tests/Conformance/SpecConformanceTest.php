@@ -48,9 +48,10 @@ final class SpecConformanceTest extends TestCase
     /**
      * The classes that hold mutable state, each with its decision record:
      * the memory store keeps the keys of one process, which is what it is
-     * for (ADR-002).
+     * for (ADR-002), and the store in a transaction knows what the work that
+     * it runs claimed (ADR-006).
      */
-    private const array MUTABLE = ['Core/Store/InMemoryStore.php'];
+    private const array MUTABLE = ['Core/Store/InMemoryStore.php', 'Core/Store/PdoStore.php'];
 
     /**
      * Where each namespace from outside the package may be imported (§31):

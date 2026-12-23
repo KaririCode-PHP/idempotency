@@ -6,6 +6,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-23
+
+### Fixed
+
+- One key could run its effect twice over `PdoStore` when the database ended the
+  transaction under the handler, as MySQL and MariaDB do on a deadlock, and the
+  handler went on. What it still wrote was committed without its key.
+  `PdoStore::transactional()` now rolls it back on MySQL and MariaDB, and keeps
+  the key without a result on the other databases. The middleware needs no change.
+- `PdoStore::transactional()` commits nothing when its work lost a key that it
+  claimed, also when the work does not look at what `complete()` returned.
+
+### Changed
+
+- A work that ends the transaction of `transactional()` itself fails with
+  `TransactionBoundaryException` (5521), which has the failure of the work as its
+  cause.
+
 ## [1.1.0] — 2026-12-22
 
 A store in the database of the application, so that a key commits with the
@@ -78,7 +96,8 @@ that knows no HTTP and an atomic store (ADR-001 to ADR-005).
   class per code.
 - The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
 
-[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.1
 [1.1.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.0
 [1.0.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.1
 [1.0.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.0

@@ -49,6 +49,7 @@ trait UsesDatabases
         foreach ($this->connections as $pdo) {
             $pdo->exec('DROP TABLE IF EXISTS ' . $this->table);
             $pdo->exec('DROP TABLE IF EXISTS ' . $this->table . '_books');
+            $pdo->exec('DROP TABLE IF EXISTS ' . $this->table . '_stock');
         }
 
         $this->connections = [];

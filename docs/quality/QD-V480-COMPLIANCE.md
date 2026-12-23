@@ -1,11 +1,11 @@
 # QD-V480-COMPLIANCE: kariricode/idempotency
 
 Quality record against KaririCode Specification 4.8.1 (§29.4), written from
-measured runs: the CI run of `main` at `4bb8cb3e3cc0b8716605687f1a141f52f17ea3ab`
-(2026-12-22), [run 51162741730](https://github.com/KaririCode-PHP/idempotency/actions/runs/51162741730), on PHP 8.4.29 with
+measured runs: the CI run of `45a85b51adb95ca4010e58a8e4d449f0428aceea`, in pull request #7
+(2026-12-22), [run 51203179796](https://github.com/KaririCode-PHP/idempotency/actions/runs/51203179796), on PHP 8.4.29 with
 KaririCode Devkit 1.9.0 (`kcode.phar`, SHA-256
 `a60e91f4e53086d371afae19967cfca9de83092665de304c2cfe7f8d24176d4b`) and the
-tools locked in `devkit.lock`. The component version is 1.1.0, whose code is that of this revision.
+tools locked in `devkit.lock`. The component version is 1.1.1, whose code is that of this revision.
 
 **Status: PASS** — every §29.1 check that applies ran and passed.
 
@@ -15,14 +15,14 @@ tools locked in `devkit.lock`. The component version is 1.1.0, whose code is tha
 
 | Check | Command | Budget | Measured | Result |
 |---|---|---|---|---|
-| Code style | `composer cs-check` | 0 files to fix, @PER-CS3x0 | Found 0 of 49 files to fix | pass |
+| Code style | `composer cs-check` | 0 files to fix, @PER-CS3x0 | Found 0 of 50 files to fix | pass |
 | Static analysis | `composer phpstan` | level max, 0 errors, no baseline | no errors | pass |
 | Type coverage | `composer psalm` | error level 1, 0 errors, no baseline | no errors | pass |
-| Complexity | `composer complexity` | §13 budgets | 119 methods within the §13 budgets of the Specification 4.8.0; 0 accepted breaches | pass |
-| Algorithmic cost | `kcode perf:audit` | 0 findings outside the baseline | 24 file(s) in 60 ms, 0 finding(s), 0 accepted by the baseline | pass |
+| Complexity | `composer complexity` | §13 budgets | 126 methods within the §13 budgets of the Specification 4.8.0; 0 accepted breaches | pass |
+| Algorithmic cost | `kcode perf:audit` | 0 findings outside the baseline | 24 file(s), 0 finding(s), 0 accepted by the baseline | pass |
 | Instruction counts | `composer perf-cachegrind` | every lane within 1% of the baseline (§13.4) | idempotency-http 18,923,574 (opcache, +0.89%) and 15,993,056 (jit, -36.11%) instructions per steady pass against the `src/` of 1.0.1 measured on the same build, PHP 8.4.28, with `opcache.file_update_protection=0`; a pass serves 100 requests through `IdempotencyMiddleware` over an `InMemoryStore`: 50 with a new key, which run the handler, and 50 that repeat one of them and get it replayed (local run; ADR-005): see Instruction counts | pass |
-| Tests | `composer test` | every suite passes, none skipped; failOn* set | 376 tests, 1517 assertions (unit, the integration suites against Redis 7.4, PostgreSQL 17, MySQL 8.4 and SQLite, and conformance); none skipped | pass |
-| Mutation | `composer mutation` | MSI and covered MSI ≥ 80% | covered-code MSI 100%, mutation code coverage 100%, 0 escaped (497 mutants, one of them a syntax error) | pass |
+| Tests | `composer test` | every suite passes, none skipped; failOn* set | 396 tests, 1647 assertions (unit, the integration suites against Redis 7.4, PostgreSQL 17, MySQL 8.4 and SQLite, and conformance); none skipped | pass |
+| Mutation | `composer mutation` | MSI and covered MSI ≥ 80% | covered-code MSI 100%, mutation code coverage 100%, 0 escaped (539 mutants, one of them a syntax error) | pass |
 | Security | `composer security` | no advisory; secret scan clean | no advisory, secret-scan: 0 finding(s) | pass |
 | Specification | `kcode spec:check` | 0 failed | passed (7 passed, 1 warning(s), 0 failed, 0 incomplete) | pass |
 | Examples (§17.3) | `kcode docs:examples:run` | 0 failed | 7 examples: 5 passed, 0 failed, 2 illustrative not run. | pass |
@@ -59,7 +59,8 @@ Counts compare on one PHP build only (§13.4). The baseline
 (`tools/quality/devkit-instructions.json`) is of PHP 8.4.29, and the machine of
 this record has 8.4.28, where `kcode` leaves both lanes undecided. So the row
 compares 1.1.0 with the `src/` of 1.0.1, both with the workload of today, and
-the baseline does not change:
+the baseline does not change. The code that this lane runs is the same in 1.1.1,
+which changes `PdoStore`, one exception and a comment of the middleware:
 
 | Mode | 1.0.1 | 1.1.0 | |
 |---|---:|---:|---:|
@@ -76,13 +77,13 @@ differ by 0.88%. These are instructions, not times.
 The job `lowest` of the same run resolves kariricode/exception 2.2.2,
 kariricode/contract 2.14.1 and the lowest releases of the PSR interfaces
 that install there, and runs the suites on PHP 8.5.14 against Redis 5.0.14, the
-minimum the README documents, PostgreSQL 16 and MariaDB 10.11: 376 tests, 1517
+minimum the README documents, PostgreSQL 16 and MariaDB 10.11: 396 tests, 1647
 assertions.
 
 ## Reproduction
 
 CI repeats every row above on each push to `main` and on pull requests
-([run 51162741730](https://github.com/KaririCode-PHP/idempotency/actions/runs/51162741730)), except the instruction
+([run 51203179796](https://github.com/KaririCode-PHP/idempotency/actions/runs/51203179796)), except the instruction
 counts, which need Valgrind and the PHP build of the baseline: `composer
 perf-cachegrind` repeats them locally (ADR-005).
 

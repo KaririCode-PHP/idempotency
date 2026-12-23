@@ -56,7 +56,7 @@ use Psr\Clock\ClockInterface;
  *
  * @api
  */
-final readonly class PdoStore implements TransactionalStore
+final class PdoStore implements TransactionalStore
 {
     /** The table when the application names none. */
     public const string TABLE = 'idempotency_keys';
@@ -71,15 +71,18 @@ final readonly class PdoStore implements TransactionalStore
         'mysql' => ['VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin', 'LONGTEXT', ' ENGINE=InnoDB'],
     ];
 
-    private string $driver;
+    private readonly string $driver;
+
+    /** @var array<string, Entry>|null what the work of transactional() claimed, while it runs */
+    private ?array $claimed = null;
 
     /**
      * @throws IdempotencyException 5570 for a table out of the rules or a database the store does not know
      */
     public function __construct(
-        private PDO $pdo,
-        private string $table = self::TABLE,
-        private ClockInterface $clock = new SystemClock(),
+        private readonly PDO $pdo,
+        private readonly string $table = self::TABLE,
+        private readonly ClockInterface $clock = new SystemClock(),
     ) {
         $this->driver = self::driver($pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
         self::types(driver: $this->driver, table: $table);
@@ -105,20 +108,33 @@ final readonly class PdoStore implements TransactionalStore
      * caller that expected its own failure must not take what was written as
      * undone.
      *
+     * The transaction can end while $work runs. A database rolls it back, and
+     * MySQL does so on a deadlock, or the work ends it itself. What $work
+     * writes after that must not stay without its key. On MySQL it is written
+     * in another transaction, because autocommit is off, and is rolled back.
+     * On the others it may be committed already, so the keys stay, without a
+     * result, and that is what fails.
+     *
      * @template T
      *
      * @param Closure(): T $work
      *
      * @return T
      *
-     * @throws IdempotencyException 5540 for a transaction that did not begin, did not commit or did not roll back
+     * @throws IdempotencyException 5521 for a transaction that $work ended, 5540 for one that did not begin, did not commit or did not roll back
      */
     public function transactional(Closure $work): mixed
     {
+        // Refused when the application has one open, which is then left as it is.
         self::step($this->pdo->beginTransaction(...));
+        $automatic = $this->driver === 'mysql' && $this->pdo->getAttribute(PDO::ATTR_AUTOCOMMIT);
 
         try {
-            $result = $work();
+            if ($automatic) {
+                $this->autocommit(false);
+            }
+
+            $result = $this->attempt($work);
             self::step($this->pdo->commit(...));
 
             return $result;
@@ -127,7 +143,97 @@ final readonly class PdoStore implements TransactionalStore
             if ($this->pdo->inTransaction()) {
                 self::step($this->pdo->rollBack(...));
             }
+
+            if ($automatic) {
+                $this->autocommit(true);
+            }
         }
+    }
+
+    /**
+     * @template T
+     *
+     * @param Closure(): T $work
+     *
+     * @return T
+     *
+     * @throws IdempotencyException 5521 for a transaction that $work ended, 5540 for a key that could not be kept then
+     */
+    private function attempt(Closure $work): mixed
+    {
+        $this->claimed = [];
+
+        try {
+            $result = $work();
+
+            // Refused here, before the commit, and rolled back.
+            if ($this->pdo->inTransaction() && !$this->holdsWhatItClaimed()) {
+                throw TransactionBoundaryException::keyLost();
+            }
+
+            return $result;
+        } finally {
+            $claimed = $this->endOfTheWork();
+
+            if (!$this->pdo->inTransaction()) {
+                $this->keepWithoutAResult($claimed);
+
+                throw TransactionBoundaryException::endedByTheWork();
+            }
+        }
+    }
+
+    /**
+     * @throws IdempotencyException 5540 for a statement that failed, as each one does in a transaction that PostgreSQL gave up
+     */
+    private function holdsWhatItClaimed(): bool
+    {
+        foreach ($this->claimed ?? [] as $key => $pending) {
+            if ($this->held($key)?->token !== $pending->token) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array<string, Entry> what the work claimed
+     */
+    private function endOfTheWork(): array
+    {
+        [$claimed, $this->claimed] = [$this->claimed ?? [], null];
+
+        return $claimed;
+    }
+
+    /**
+     * Commits the claims again, as those of requests that were cut off. One
+     * that is still there, or that another request made since, stays as it is.
+     *
+     * @param array<string, Entry> $claimed
+     *
+     * @throws IdempotencyException 5540 for a statement that failed
+     */
+    private function keepWithoutAResult(array $claimed): void
+    {
+        self::step($this->pdo->beginTransaction(...));
+
+        foreach ($claimed as $key => $pending) {
+            $this->insert(key: $key, pending: $pending, lockSeconds: 0);
+        }
+
+        self::step($this->pdo->commit(...));
+    }
+
+    /**
+     * Turning it on commits what is open, so it is only done when nothing is.
+     *
+     * @throws IdempotencyException 5540 for a connection that refuses
+     */
+    private function autocommit(bool $on): void
+    {
+        self::step(fn(): bool => $this->pdo->setAttribute(PDO::ATTR_AUTOCOMMIT, $on));
     }
 
     /**
@@ -145,14 +251,31 @@ final readonly class PdoStore implements TransactionalStore
             throw TransactionBoundaryException::claimOutside();
         }
 
+        if (!$this->insert(key: $key, pending: $pending, lockSeconds: $lockSeconds)) {
+            return $this->held($key) ?? throw StoreUnavailableException::keyVanished();
+        }
+
+        if ($this->claimed !== null) {
+            $this->claimed[$key] = $pending;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return bool whether nothing held the key
+     *
+     * @throws IdempotencyException 5540 for a statement that failed
+     */
+    private function insert(string $key, Entry $pending, int $lockSeconds): bool
+    {
         $now = $this->now();
         $columns = "INTO {$this->table} (key_hash, token, fingerprint, claimed_at, locked_until) VALUES (?, ?, ?, ?, ?)";
-        $claimed = $this->run(
+
+        return $this->run(
             $this->driver === 'mysql' ? "INSERT IGNORE {$columns}" : "INSERT {$columns} ON CONFLICT (key_hash) DO NOTHING",
             [$key, $pending->token, base64_encode($pending->fingerprint), $now, $now + $lockSeconds * 1_000_000],
-        );
-
-        return $claimed->rowCount() === 1 ? null : $this->held($key) ?? throw StoreUnavailableException::keyVanished();
+        )->rowCount() === 1;
     }
 
     #[Override]
