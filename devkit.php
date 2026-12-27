@@ -16,7 +16,6 @@ return [
         'psalm' => '6.19.1',
         'php-cs-fixer' => '3.95.27',
         'infection/infection' => '0.35.5',
-        'tomasvotruba/cognitive-complexity' => '1.2.0',
     ],
     // Instruction lane of the request path (Specification 4.8.1 §13.4,
     // E-078; ADR-005): composer perf-cachegrind, which needs Valgrind.
