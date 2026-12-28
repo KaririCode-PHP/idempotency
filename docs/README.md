@@ -1,6 +1,6 @@
 # KaririCode\Idempotency — Documentation
 
-Where each decision about `kariricode/idempotency` 1.1.1 is written down, and how to verify it. The package follows KaririCode Specification 4.8.1 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
+Where each decision about `kariricode/idempotency` 1.1.1 is written down, and how to verify it. The package follows KaririCode Specification 4.11.0 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
 
 ## Architecture
 
@@ -38,6 +38,7 @@ Where each decision about `kariricode/idempotency` 1.1.1 is written down, and ho
 | [ADR-005](adr/ADR-005-instruction-lane.md) | How the speed of the request path is kept, with an instruction lane |
 | [ADR-006](adr/ADR-006-a-store-in-the-transaction-of-the-effect.md) | How a key commits with its effect, why time ends no key, and how another process recovers a request that was cut off |
 | [SPEC-001](spec/SPEC-001-idempotency.md) | Normative behaviour: the types, the claims, the stores, the HTTP edge and the known limits |
+| [QD-V4110-COMPLIANCE](quality/QD-V4110-COMPLIANCE.md) | Gate results of 1.1.2 against Specification 4.11.0 |
 | [QD-V480](quality/QD-V480-COMPLIANCE.md) | Measured gate results of 1.1.1 against Specification 4.8.1 |
 | [SECURITY](../SECURITY.md) | How to report a vulnerability; the threat model and the ASVS map |
 
@@ -66,7 +67,7 @@ kariricode-idempotency/
 ├── tests/
 │   ├── Unit/                the claims, the memory store, the codecs, the field, the middleware, the exceptions
 │   ├── Integration/         RedisStore against Redis, PdoStore against SQLite, PostgreSQL, MySQL and MariaDB
-│   ├── Conformance/         Specification 4.8.1 rules over src/, §30 and §31, the code block registry
+│   ├── Conformance/         Specification 4.11.0 rules over src/, §30 and §31, the code block registry
 │   └── Support/             a clock the tests move, a handler that counts
 ├── tools/quality/           the lane idempotency-http and its baseline
 └── docs/                    ADRs, SPEC-001, the quality record
@@ -78,7 +79,7 @@ kariricode-idempotency/
 composer check                         # every gate, in CI order
 kcode test --testsuite=unit            # the behaviour
 kcode test --testsuite=integration     # RedisStore with REDIS_HOST and REDIS_PORT; PdoStore with IDEMPOTENCY_PGSQL and IDEMPOTENCY_MYSQL
-kcode test --testsuite=conformance     # Specification 4.8.1 over src/, §30, §31 and the registry
+kcode test --testsuite=conformance     # Specification 4.11.0 over src/, §30, §31 and the registry
 kcode docs:examples:run                # the PHP examples of the README
 composer perf-cachegrind               # the lane idempotency-http, with Valgrind
 ```

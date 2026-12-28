@@ -553,7 +553,7 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(['kariricode/http' => '^6.1.0'], self::at($composer, 'require-dev'));
         self::assertSame(['ext-pdo', 'ext-redis'], array_keys((array) self::at($composer, 'suggest')));
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 1], 'spec' => '4.8.1', 'error-code-range' => 'IDEM 5500–5599'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 1], 'spec' => '4.11.0', 'error-code-range' => 'IDEM 5500–5599'],
             self::at($composer, 'extra', 'kariricode'),
             '§29.3 G4 and E-044',
         );

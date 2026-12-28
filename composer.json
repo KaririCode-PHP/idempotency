@@ -71,7 +71,7 @@
                 "version": "5.0",
                 "level": 1
             },
-            "spec": "4.8.1",
+            "spec": "4.11.0",
             "error-code-range": "IDEM 5500–5599"
         },
         "branch-alias": {

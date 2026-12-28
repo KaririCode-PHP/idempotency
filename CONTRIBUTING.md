@@ -16,7 +16,7 @@ kcode assure --profile=fast   # while working: style, analysis, complexity, loop
 
 The integration suite runs `RedisStore` against a Redis server at `REDIS_HOST` and `REDIS_PORT` (127.0.0.1:6379 when unset), with ext-redis; it is skipped without them, and CI runs it against Redis 7.4 and 5.0. `PdoStore` runs against SQLite, and against the PostgreSQL and the MySQL or MariaDB whose DSNs are in `IDEMPOTENCY_PGSQL` and `IDEMPOTENCY_MYSQL`; CI has PostgreSQL 17 and 16, MySQL 8.4 and MariaDB 10.11. `composer perf-cachegrind` counts the instructions of the lane `idempotency-http` and needs Valgrind.
 
-## Code rules (KaririCode Specification 4.8.1)
+## Code rules (KaririCode Specification 4.11.0)
 
 - **Files.** `declare(strict_types=1)`, one type per file, PSR-4, PER Coding Style.
 - **Type docblocks.** Each states the domain role, its preconditions, thread-safety and side effects, a usage example and references (§17), and one tier of §32.3. The conformance suite checks the markers.

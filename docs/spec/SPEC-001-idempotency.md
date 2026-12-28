@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-12-18, revised 2026-12-22 for 1.1.1
-**Specification:** KaririCode Specification 4.8.1, ARFA 1.3 level 1
+**Specification:** KaririCode Specification 4.11.0, ARFA 1.3 level 1
 
 The normative behaviour of the package. "MUST" and "MUST NOT" are used as in
 RFC 2119; each rule names the test class that checks it.
@@ -219,7 +219,7 @@ CodeBlockRegistryTest).
 
 ## 8. Conformance
 
-SpecConformanceTest checks src/ against Specification 4.8.1: one type per
+SpecConformanceTest checks src/ against Specification 4.11.0: one type per
 file in its namespace, tiers, `final readonly` but the listed deviation, no
 static state, typed constants, backed enums only with an outside contract
 (E-003), patterns anchored with `\z`, named arguments in calls of three or

@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2] — 2026-12-28
+
 ### Fixed
 
 - A key reused with another `multipart/form-data` form got the response of the
@@ -20,9 +22,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- For contributors: DevKit 1.14.0 with its own cognitive complexity check, and
+- For contributors: DevKit 1.15.0 with its own cognitive complexity check, and
   `composer security` also runs the fail-closed suite, the tests where a fault or
   hostile input must end in a refusal: `kcode test --group=fail-closed`.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
+  record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
+  KaririCode DevKit 1.15.0, pinned by version and SHA-256.
 
 ### Documentation
 
@@ -132,7 +137,8 @@ that knows no HTTP and an atomic store (ADR-001 to ADR-005).
   class per code.
 - The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
 
-[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.1
 [1.1.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.0
 [1.0.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.1

@@ -26,6 +26,24 @@ Report it privately through GitHub's
 or by e-mail to [security@kariricode.org](mailto:security@kariricode.org). Please do not open a public
 issue.
 
+## Risk-based remediation targets
+
+For supported releases, a confirmed vulnerability in this package, in a runtime
+dependency or in the tools that build a release is corrected within these
+calendar days, counted from the day its severity is confirmed (ASVS 5.0 V15.1.1):
+
+| Priority | Remediation target |
+|---|---|
+| Critical or actively exploited | Immediate triage; within 7 days |
+| High | Within 30 days |
+| Medium | Within 90 days |
+| Low | Within 180 days |
+
+They are targets, not guarantees. Specification §24.6 applies as well: a report is
+acknowledged within 7 days and triaged within 14, in private, and disclosure is
+coordinated. A stricter deadline of another policy comes first. An exception
+records its reason, the mitigation, an owner and an expiry date.
+
 ## Threat model
 
 The key comes from the client, and the response the package keeps may hold
@@ -93,5 +111,5 @@ input and assert the refusal; `composer security` ends with it.
 - CI installs kcode with a verified checksum, pins every action by its full
   commit SHA and every service image by its digest, and runs the dependency
   review on pull requests.
-- Release tags are created and signed by the maintainer (Specification 4.8
+- Release tags are created and signed by the maintainer (Specification 4.11.0
   §32.2).
