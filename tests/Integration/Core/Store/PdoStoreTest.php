@@ -57,7 +57,7 @@ final class PdoStoreTest extends TestCase
 {
     use UsesDatabases;
 
-    private const string TOKEN = '0123456789abcdef0123456789abcdef';
+    private const string TOKEN = 'abababababababababababababababab';
 
     private const string OTHER = 'ffffffffffffffffffffffffffffffff';
 

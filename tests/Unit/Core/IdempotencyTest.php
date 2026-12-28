@@ -33,7 +33,7 @@ use PHPUnit\Framework\TestCase;
 #[UsesClass(KeyFormat::class)]
 final class IdempotencyTest extends TestCase
 {
-    private const string KEY = '8e03978e-40d5-43e8-bc93-6894a57f9324';
+    private const string KEY = 'create-order-for-ana-in-recife';
 
     private ManualClock $clock;
 

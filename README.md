@@ -132,8 +132,10 @@ $createOrder = new class ($psr17) implements RequestHandlerInterface {
     }
 };
 
+$key = bin2hex(random_bytes(16));   // one key for each operation: the client keeps it and sends it again on a retry
+
 $post = static fn(string $body): ServerRequestInterface => $psr17->createServerRequest('POST', 'https://example.test/orders')
-    ->withHeader('Idempotency-Key', '"8e03978e-40d5-43e8-bc93-6894a57f9324"')
+    ->withHeader('Idempotency-Key', '"' . $key . '"')
     ->withBody($psr17->createStream($body));
 
 echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine('Location'), "\n";   // /orders/1

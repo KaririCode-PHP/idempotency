@@ -41,7 +41,7 @@ use RedisException;
 #[UsesClass(InvalidSettingException::class)]
 final class RedisStoreTest extends TestCase
 {
-    private const string TOKEN = '0123456789abcdef0123456789abcdef';
+    private const string TOKEN = 'abababababababababababababababab';
 
     private Redis $redis;
 

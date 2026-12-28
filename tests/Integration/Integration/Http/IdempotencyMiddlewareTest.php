@@ -314,7 +314,7 @@ final class IdempotencyMiddlewareTest extends TestCase
         $factory = new HttpFactory();
 
         return $factory->createServerRequest('POST', 'https://api.example.com/books')
-            ->withHeader('Idempotency-Key', '"8e03978e-40d5-43e8-bc93-6894a57f9324"')
+            ->withHeader('Idempotency-Key', '"create-the-book-iracema"')
             ->withBody($factory->createStream('{"title":"Iracema"}'));
     }
 }
