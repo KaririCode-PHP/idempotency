@@ -117,7 +117,7 @@ happened. To limit how often a client may call, use
 
 ## Requirements
 
-PHP ^8.4, `kariricode/exception` ^2.2.2, and the interfaces of PSR-7, PSR-15,
+PHP ^8.4, `kariricode/exception` ^3.0, and the interfaces of PSR-7, PSR-15,
 PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
 later. For `PdoStore`: ext-pdo with the driver of PostgreSQL, MySQL, MariaDB or
 SQLite 3.24 or later. The core and middleware depend only on their contracts, not an HTTP
@@ -477,7 +477,7 @@ client ── Idempotency-Key: "…" ──▶ IdempotencyMiddleware (PSR-15) �
                                                                                   ├─ RedisStore (Lua, every node)
                                                                                   ├─ InMemoryStore (one process)
                                                                                   └─ PdoStore (the transaction of the effect)
-kariricode/exception ^2.2.2   family bases · IDEM 5500–5599
+kariricode/exception ^3.0   family bases · IDEM 5500–5599
 ```
 
 In the kariricode/framework pipeline the middleware goes after
