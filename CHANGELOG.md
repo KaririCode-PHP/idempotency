@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-28
+
+### Changed
+
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its support ends.
+  Exception 3.0 changes no class, family, code or message of the exceptions of this package. Only code that
+  uses `InvalidCodeBlockException`, `InvalidErrorCodeTableException` or `InvalidFailureException` of
+  `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
+  built by a named constructor. See its
+  [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
+
 ## [1.1.2] — 2026-12-28
 
 ### Fixed
@@ -137,7 +148,8 @@ that knows no HTTP and an atomic store (ADR-001 to ADR-005).
   class per code.
 - The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
 
-[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.1
 [1.1.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.0
