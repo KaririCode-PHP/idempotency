@@ -6,6 +6,47 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2] — 2026-12-28
+
+### Fixed
+
+- A key reused with another `multipart/form-data` form got the response of the
+  first form, and the second one did not run. PHP leaves the body of such a POST
+  empty, so the default fingerprint did not see the difference. It now covers the
+  fields and the name, type and size of each file, and answers 422. A true retry
+  gets its response also when the client made a new boundary; before, that was
+  422. A multipart request kept by an earlier version, and repeated after the
+  update, is 422: it does not run again under that key. The answer asks for a new
+  key, and with one it would run a second time: update when no client waits to
+  repeat such a request, or check first whether it ran.
+
+### Changed
+
+- For contributors: DevKit 1.15.0 with its own cognitive complexity check, and
+  `composer security` also runs the fail-closed suite, the tests where a fault or
+  hostile input must end in a refusal: `kcode test --group=fail-closed`.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
+  record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
+  KaririCode DevKit 1.15.0, pinned by version and SHA-256.
+
+### Documentation
+
+- The README, SECURITY.md and SPEC-001 state four limits that were missing: over
+  Redis or memory a request whose result could not be kept runs again after its
+  lock; the default fingerprint does not read the files of a
+  `multipart/form-data` form; `PdoStore` holds a result until
+  `eraseExpiredResults()` runs; and on databases other than MySQL and MariaDB
+  another request can take the key when a transaction ends under its work.
+- The README opens with what the library is for, its use cases and its feature
+  families (Specification 4.11.0 §17.2, E-101).
+- Every public type has an example in its docblock, which runs unless it needs
+  Redis.
+- `Contract\IdempotencyStore` and the README say that a store must keep the
+  parameter names of the interface, because the library calls it with named
+  arguments.
+- The README says what the version number covers: the table of `PdoStore`, but
+  not message texts, performance or the format of a value stored in Redis.
+
 ## [1.1.1] — 2026-12-23
 
 ### Fixed
@@ -96,7 +137,8 @@ that knows no HTTP and an atomic store (ADR-001 to ADR-005).
   class per code.
 - The instruction lane `idempotency-http`, with its baseline on PHP 8.4.29.
 
-[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/KaririCode-PHP/idempotency/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.1
 [1.1.0]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.1.0
 [1.0.1]: https://github.com/KaririCode-PHP/idempotency/releases/tag/v1.0.1

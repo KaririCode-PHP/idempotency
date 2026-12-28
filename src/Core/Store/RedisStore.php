@@ -41,8 +41,23 @@ use RedisException;
  *
  * Example:
  *
- *     $redis = new \Redis(); $redis->connect('127.0.0.1', 6379);
- *     $idempotency = new Idempotency(new RedisStore($redis));
+ * ```php
+ * // illustrative: needs ext-redis and a running Redis server
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\RedisStore;
+ * use KaririCode\Idempotency\Enum\Outcome;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $redis = new \Redis();
+ * $redis->connect('127.0.0.1', 6379);
+ *
+ * $idempotency = new Idempotency(new RedisStore($redis, prefix: 'shop:idempotency:'));
+ * $claim = $idempotency->begin(new IdempotencyKey('order-991-payment-1'), 'amount=4990');
+ *
+ * if ($claim->outcome === Outcome::Acquired) {
+ *     $idempotency->complete($claim, 'receipt-17');
+ * }
+ * ```
  *
  * References: Redis documentation, "Scripting with Lua", EVALSHA, SET;
  * ASVS 5.0 V15.4.2; ADR-002; SPEC-001 §4.

@@ -20,8 +20,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KCODE_VERSION: 1.9.0
-  KCODE_SHA256: a60e91f4e53086d371afae19967cfca9de83092665de304c2cfe7f8d24176d4b
+  KCODE_VERSION: 1.15.0
+  KCODE_SHA256: 27d68088e0d467b7c1f2a3349dab10608198415d88ef086192c7b56169a1bc9a
+  KCODE_TAG_OBJECT: b42aa0a6d4c0429d345df3a497f85e1094d6f927
+  KCODE_SOURCE_COMMIT: 7b680c97de93e75e11bd508d26d97157c7c1d4cc
+  KCODE_BUNDLE_SHA256: e326679a4f6493a8ec82fbe7e7dc3b9682a2345cba3b11b306b6bfb13923bd0c
+  GH_CLI_VERSION: "2.108.0"
+  GH_CLI_SHA256: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
 
 jobs:
   gates:
@@ -76,11 +81,12 @@ jobs:
       - name: Install runtime and KaririCode HTTP from composer.lock
         run: composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
 
-      - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
-        run: |
-          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
-          echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
-          sudo install -m 0755 kcode.phar /usr/local/bin/kcode
+      - name: Test the admitted DevKit installer
+        run: bash tools/ci/test-install-admitted-devkit.sh
+      - name: Install signed, attested DevKit
+        env:
+          KCODE_GITHUB_API_TOKEN: ${{ github.token }}
+        run: bash tools/ci/install-admitted-devkit.sh
 
       - name: Install the toolchain pinned in devkit.php
         run: kcode init
@@ -159,11 +165,10 @@ jobs:
       - name: Resolve the lowest versions the constraints allow
         run: composer update --prefer-lowest --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
 
-      - name: Install kcode ${{ env.KCODE_VERSION }}, checksum verified
-        run: |
-          curl --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 -fsSLo kcode.phar "https://github.com/KaririCode-PHP/devkit/releases/download/v${KCODE_VERSION}/kcode.phar"
-          echo "${KCODE_SHA256}  kcode.phar" | sha256sum -c -
-          sudo install -m 0755 kcode.phar /usr/local/bin/kcode
+      - name: Install signed, attested DevKit
+        env:
+          KCODE_GITHUB_API_TOKEN: ${{ github.token }}
+        run: bash tools/ci/install-admitted-devkit.sh
 
       - name: Install the toolchain pinned in devkit.php
         run: kcode init

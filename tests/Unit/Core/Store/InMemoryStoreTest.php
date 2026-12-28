@@ -9,6 +9,7 @@ use KaririCode\Idempotency\Core\SystemClock;
 use KaririCode\Idempotency\Tests\Support\ManualClock;
 use KaririCode\Idempotency\ValueObject\Entry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -18,7 +19,7 @@ use PHPUnit\Framework\TestCase;
 #[UsesClass(Entry::class)]
 final class InMemoryStoreTest extends TestCase
 {
-    private const string TOKEN = '0123456789abcdef0123456789abcdef';
+    private const string TOKEN = 'abababababababababababababababab';
 
     #[Test]
     public function aKeyIsClaimedOnceAndThenNamesWhatHoldsIt(): void
@@ -34,6 +35,7 @@ final class InMemoryStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function onlyThePendingEntryOfTheSameTokenIsCompletedOrReleased(): void
     {
         $store = new InMemoryStore(new ManualClock());

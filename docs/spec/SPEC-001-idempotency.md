@@ -1,8 +1,8 @@
-# SPEC-001 — kariricode/idempotency 1.1.1
+# SPEC-001 — kariricode/idempotency 1.1.2
 
 **Status:** Accepted
-**Date:** 2026-12-18, revised 2026-12-22 for 1.1.1
-**Specification:** KaririCode Specification 4.8.1, ARFA 1.3 level 1
+**Date:** 2026-12-18, revised 2026-12-28 for 1.1.2
+**Specification:** KaririCode Specification 4.11.0, ARFA 1.3 level 1
 
 The normative behaviour of the package. "MUST" and "MUST NOT" are used as in
 RFC 2119; each rule names the test class that checks it.
@@ -103,7 +103,8 @@ whose state is what it is for (ADR-002); nothing holds static state
 - `transactional()` MUST NOT commit when its work no longer holds a key that it
   claimed. When the transaction ends while the work runs, what the work writes
   after that MUST NOT be left for a second run: on MySQL and MariaDB it MUST be
-  rolled back, and on the others the keys MUST stay without a result, and the
+  rolled back, and on the others the keys MUST stay without a result, but for one
+  that another request took before the work returned (§6), and the
   call fail with 5521. A transaction that was open before MUST be left as it is
   (PdoStoreTest, IdempotencyMiddlewareTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
@@ -143,8 +144,13 @@ whose state is what it is for (ADR-002); nothing holds static state
   (IdempotencyMiddlewareTest).
 - The default fingerprint MUST be the SHA-256 of the method, the path, the
   query, the Content-Type and the body, joined by line feeds; a closure of
-  the request and its body MAY replace it. The scope is a closure of the
-  request (IdempotencyMiddlewareTest).
+  the request and its body MAY replace it. When the body of a
+  `multipart/form-data` request is empty, as PHP leaves it, its parsed body is
+  not an object, and its fields or files were parsed, the media type without
+  parameters MUST take the place of
+  the Content-Type, and the fields with the name, type, size and error of each
+  file that of the body. The scope is a closure of the request
+  (IdempotencyMiddlewareTest).
 - A response below 500 MUST be kept, but 408, 409, 425 and 429; any other
   response and an exception of the handler MUST release the key. A failure
   of the store while the key is released MUST be chained to the handler's
@@ -177,7 +183,18 @@ whose state is what it is for (ADR-002); nothing holds static state
   the key, and the retry runs the request again: the work must be
   transactional.
 - **Memory.** The body of a guarded request and of its response are read
-  whole; a kept response stays in the store for the time to live of its key.
+  whole; a kept response stays in the store for the time to live of its key,
+  and in the table of `PdoStore` until `eraseExpiredResults()` runs.
+- **Files of a form.** PHP gives no body for a `multipart/form-data` POST, and
+  the default fingerprint does not read the contents of its files, because a
+  stream that does not rewind would reach the handler empty: where they matter,
+  the application gives a fingerprint of its own.
+- **A result that was not kept.** In `RedisStore` and `InMemoryStore` a request
+  that ran, and whose result the store did not take, runs again when it is
+  repeated after its lock.
+- **A transaction that ends under its work.** Outside MySQL and MariaDB the key
+  is free from that moment until the work returns. A request that takes it then
+  runs too, and what both wrote may stay.
 - **The memory store** keeps the keys of one process: workers or nodes that
   do not share it run a retry again.
 - **The field.** A key holds only the characters of its format, so a String
@@ -202,7 +219,7 @@ CodeBlockRegistryTest).
 
 ## 8. Conformance
 
-SpecConformanceTest checks src/ against Specification 4.8.1: one type per
+SpecConformanceTest checks src/ against Specification 4.11.0: one type per
 file in its namespace, tiers, `final readonly` but the listed deviation, no
 static state, typed constants, backed enums only with an outside contract
 (E-003), patterns anchored with `\z`, named arguments in calls of three or

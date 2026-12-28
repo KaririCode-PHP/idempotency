@@ -71,7 +71,7 @@
                 "version": "5.0",
                 "level": 1
             },
-            "spec": "4.8.1",
+            "spec": "4.11.0",
             "error-code-range": "IDEM 5500–5599"
         },
         "branch-alias": {
@@ -97,7 +97,8 @@
             "@composer audit --locked",
             "@composer audit --locked --working-dir=.kcode",
             "kcode secret:scan",
-            "kcode secret:scan --self-test"
+            "kcode secret:scan --self-test",
+            "kcode test --group=fail-closed"
         ],
         "sbom": "kcode sbom sbom.cdx.json",
         "cs-check": "kcode cs:fix --check",
@@ -122,7 +123,7 @@
         "perf-audit": "Spec §13.3: loops whose cost grows with the square of their array",
         "perf-cachegrind": "Spec §13.4: instruction counts of the lane idempotency-http (needs Valgrind)",
         "mutation": "Infection over the unit and integration suites: MSI and covered MSI >= 80",
-        "security": "composer audit of the runtime and the toolchain, and a secret scan",
+        "security": "composer audit of the runtime and the toolchain, a secret scan, and the fail-closed suite",
         "sbom": "CycloneDX 1.5 SBOM from composer.lock",
         "check": "Every gate CI runs, in order",
         "assure": "kcode assure: the gates of check as one decision (devkit.php, assurance)"

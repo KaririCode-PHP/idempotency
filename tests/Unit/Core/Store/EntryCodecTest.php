@@ -10,6 +10,7 @@ use KaririCode\Idempotency\Exception\IdempotencyCode;
 use KaririCode\Idempotency\ValueObject\Entry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -19,15 +20,13 @@ use PHPUnit\Framework\TestCase;
 #[UsesClass(Entry::class)]
 final class EntryCodecTest extends TestCase
 {
-    private const string TOKEN = '0123456789abcdef0123456789abcdef';
+    private const string TOKEN = 'abababababababababababababababab';
 
     #[Test]
     public function theColumnsOfATableAreAnEntry(): void
     {
-        $token = '0123456789abcdef0123456789abcdef';
-
-        self::assertEquals(new Entry($token, "\x00f", "\xFFp"), EntryCodec::ofColumns(token: $token, fingerprint: base64_encode("\x00f"), payload: base64_encode("\xFFp")));
-        self::assertEquals(new Entry($token, 'f'), EntryCodec::ofColumns(token: $token, fingerprint: base64_encode('f'), payload: null));
+        self::assertEquals(new Entry(self::TOKEN, "\x00f", "\xFFp"), EntryCodec::ofColumns(token: self::TOKEN, fingerprint: base64_encode("\x00f"), payload: base64_encode("\xFFp")));
+        self::assertEquals(new Entry(self::TOKEN, 'f'), EntryCodec::ofColumns(token: self::TOKEN, fingerprint: base64_encode('f'), payload: null));
     }
 
     #[Test]
@@ -65,6 +64,7 @@ final class EntryCodecTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notEntries')]
     public function textThatIsNoEntryIsCorrupt(string $record): void
     {
@@ -85,6 +85,7 @@ final class EntryCodecTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notJson')]
     public function aRecordTheParserRefusesKeepsItsFailure(string $record): void
     {

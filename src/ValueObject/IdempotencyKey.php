@@ -26,7 +26,14 @@ use KaririCode\Idempotency\Exception\InvalidKeyException;
  *
  * Example:
  *
- *     $key = new IdempotencyKey('8e03978e-40d5-43e8-bc93-6894a57f9324', KeyFormat::uuid());
+ * ```php
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ * use KaririCode\Idempotency\ValueObject\KeyFormat;
+ *
+ * $key = new IdempotencyKey('8e03978e-40d5-43e8-bc93-6894a57f9324', KeyFormat::uuid());
+ *
+ * assert($key->value === '8e03978e-40d5-43e8-bc93-6894a57f9324');
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.1, §2.2;
  * ADR-001.

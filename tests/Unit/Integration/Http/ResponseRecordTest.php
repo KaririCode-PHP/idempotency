@@ -10,6 +10,7 @@ use KaririCode\Idempotency\Exception\IdempotencyCode;
 use KaririCode\Idempotency\Integration\Http\ResponseRecord;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -37,6 +38,7 @@ final class ResponseRecordTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function fieldsOfOneConnectionOrSessionAreNotReplayed(): void
     {
         $factory = new HttpFactory();
@@ -83,6 +85,7 @@ final class ResponseRecordTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notResponses')]
     public function aPayloadThisCodecDidNotWriteIsCorrupt(string $payload): void
     {
@@ -105,6 +108,7 @@ final class ResponseRecordTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notJson')]
     public function aPayloadTheParserRefusesKeepsItsFailure(string $payload): void
     {

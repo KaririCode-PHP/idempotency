@@ -22,6 +22,10 @@ use KaririCode\Idempotency\ValueObject\Entry;
  * time to live. A TransactionalStore gives neither back: after its lock it
  * returns an interrupted entry, and after its time to live one without result.
  *
+ * The parameter names are part of the contract: the library calls these
+ * methods with named arguments, so an implementation keeps the names, or PHP
+ * fails the call with "Unknown named parameter".
+ *
  * Preconditions: keys are the hashes Idempotency derives, at most 64
  * characters; seconds are 1 or more.
  *
@@ -32,8 +36,19 @@ use KaririCode\Idempotency\ValueObject\Entry;
  *
  * Example:
  *
- *     $found = $store->claim($key, $pending, lockSeconds: 60);   // null: the key is ours
- *     $store->complete($key, $pending->completedWith($payload), ttlSeconds: 86400);
+ * ```php
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\ValueObject\Entry;
+ *
+ * $store = new InMemoryStore();
+ * $pending = new Entry(token: str_repeat('a1', 16), fingerprint: 'order-991');
+ *
+ * assert($store->claim('pay-991', $pending, lockSeconds: 60) === null);   // the key is ours
+ * assert($store->claim('pay-991', $pending, lockSeconds: 60) == $pending); // someone holds it
+ *
+ * assert($store->complete('pay-991', $pending->completedWith('receipt-17'), ttlSeconds: 86400));
+ * assert($store->claim('pay-991', $pending, lockSeconds: 60)?->payload === 'receipt-17');
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.3, §2.6;
  * ASVS 5.0 V15.4.2; ADR-002, ADR-006.

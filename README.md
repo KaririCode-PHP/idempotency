@@ -6,23 +6,25 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
-[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
+[![Spec](https://img.shields.io/badge/Spec-4.11.0-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.11.0)
 
-Idempotency-Key for HTTP APIs on PHP 8.4: a retried POST or PATCH runs once and its response is replayed, as draft-ietf-httpapi-idempotency-key-header asks, over an atomic store in memory or in Redis.
+Idempotency-Key for HTTP APIs: a repeated POST or PATCH runs once, and the retry gets the first response back.
 
-POST and PATCH are not idempotent: a client that sends a request again
-after a timeout, because it cannot tell whether the first one got through,
-may create the order twice. With this package the client sends an
-`Idempotency-Key` with the request; the first request with a key runs and
-its response is kept, and a request that repeats it gets the same response
-without running. A key reused with another request is refused with 422, a
-key whose request is still in flight with 409, and a missing key with 400,
-the answers of the IETF draft. The claims are atomic, in Redis across every
-node, and the core knows no HTTP, so a queue consumer uses it too.
+A client that loses the connection cannot tell whether its request got through,
+so it sends it again, and the shop creates two orders. With this library the
+client sends a key with the request: the first request runs, and a repeated one
+receives the same response without running. Use it for endpoints that create
+orders, payments or bookings, for a queue consumer that may receive a message
+twice, or for a command that must not repeat its effect after a crash.
+
+It works with any PSR-15 application on PHP 8.4, without a framework, and the
+core needs no HTTP. One process needs no service; several workers share the keys
+through Redis or through the SQL database that the request changes.
 
 ## Contents
 
 - [Overview](#overview)
+- [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -45,32 +47,80 @@ node, and the core knows no HTTP, so a queue consumer uses it too.
 
 ## Overview
 
-- **The draft, as written.** The `Idempotency-Key` field of
-  draft-ietf-httpapi-idempotency-key-header-09, read as an RFC 9651
-  Structured Field; 400, 409 and 422 as RFC 9457 problem details, with a
-  link to the page that documents the keys
-  ([ADR-001](docs/adr/ADR-001-the-draft-and-a-core-without-http.md),
-  [ADR-003](docs/adr/ADR-003-the-http-edge.md)).
-- **Atomic claims.** Reading a key and claiming it are one step, in a Lua
-  script in Redis, so two requests with one key never both run, on one node
-  or on many; a token per claim keeps a request that outlived its lock from
-  undoing the next one
-  ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md)).
-- **Keys in a scope.** A key lives in the scope the application gives, the
-  authenticated client or the tenant, and the store sees only a SHA-256 of
-  both.
-- **A published key format.** 16 to 255 unreserved characters by default,
-  or a UUID only, checked before a key reaches the store, as the draft asks.
-- **Fails closed.** A store that does not answer stops the request instead
-  of running it unguarded.
-- **A core without HTTP.** `Idempotency` claims, completes and abandons keys
-  for any transport; the PSR-15 middleware is one caller of it.
+Each key is claimed before the work and completed with the result after it. The
+claim is atomic, so two requests with the same key never both start while the
+first holds it. A repeated request is answered with the kept result, with "still
+running" or with "this key belongs to another request". Over HTTP a middleware
+does all of this, with the answers of the IETF draft
+`draft-ietf-httpapi-idempotency-key-header-09`; elsewhere you call `begin()` and
+`complete()`.
+
+| You want to | Use | See |
+|---|---|---|
+| make `POST /orders` safe to retry | `IdempotencyMiddleware` | [Usage](#usage) |
+| share the keys among workers and servers | `RedisStore` | [Stores](#stores) |
+| commit the key together with the order, or neither | `PdoStore` | [Stores](#stores) |
+| settle a payment whose process died half-way | `PdoStore` and `recover()` | [A request that was cut off](#a-request-that-was-cut-off) |
+| process a redelivered queue message once | `Idempotency`, without HTTP | [Without HTTP](#without-http) |
+
+**Which store?**
+
+| Store | Keys are shared by | When the time of a key ends | Needs |
+|---|---|---|---|
+| `InMemoryStore` | one process | the same request runs again | nothing |
+| `RedisStore` | every worker and node | the same request runs again | ext-redis and a Redis server |
+| `PdoStore` | every process on that database | the result goes, the key stays: the request does not run again | ext-pdo with PostgreSQL, MySQL, MariaDB or SQLite |
+
+**Boundaries.** The client creates the key and sends it again on a retry. The
+application says whose key it is (the authenticated client or the tenant), and
+keeps the work of a handler transactional, because a failed request runs again.
+An effect outside the database, such as a card payment, cannot commit with the
+key: the library tells you that it was cut off, and you ask the provider what
+happened. To limit how often a client may call, use
+[`kariricode/rate-limiter`](https://github.com/KaririCode-PHP/rate-limiter).
+
+## Features
+
+- **HTTP middleware.** PSR-15, for POST and PATCH or the methods you list, with
+  any PSR-7 and PSR-17 implementation. The key can be required or optional.
+  [Usage](#usage)
+- **Standard answers.** 400 for a missing or malformed key, 409 while the first
+  request runs, 422 for a key used with another request, as RFC 9457 problem
+  details that link to your documentation page.
+  [ADR-003](docs/adr/ADR-003-the-http-edge.md)
+- **Response replay.** Status, fields and body are kept and sent again. A 5xx or
+  an answer such as 429 is not kept, so the retry runs.
+  [What is kept](#what-is-kept)
+- **Request matching.** A fingerprint of the method, path, query, content type
+  and body finds a key reused for another request; your own closure can replace
+  it. [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
+- **Key format and scope.** 16 to 255 characters by default, other lengths, or a
+  UUID only. Keys of two clients never meet, and the store sees only a SHA-256 of
+  the scope and the key.
+  [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
+- **Three stores.** Memory, Redis or SQL through PDO, as the table above
+  compares; another one implements `IdempotencyStore`. [Stores](#stores)
+- **Commit with the effect.** In `PdoStore` the key, the change and the result
+  commit in one transaction, also through the middleware.
+  [ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)
+- **Recovery.** Another process finds a request that was cut off, and completes
+  or abandons it. `PdoStore` only.
+  [A request that was cut off](#a-request-that-was-cut-off)
+- **Any transport.** The same core serves queue consumers and commands, with a
+  result you serialize as a string. [Without HTTP](#without-http)
+- **Times you choose.** How long a result is kept, up to 30 days, and how long a
+  running request holds its key, up to one day.
+  [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
+- **Store failures stop the request.** When the store cannot claim the key, the
+  request fails with an exception instead of running without protection.
+  [Errors](#errors), and [Limits](#limits) for a failure after the request ran
 
 ## Requirements
 
 PHP ^8.4, `kariricode/exception` ^2.2.2, and the interfaces of PSR-7, PSR-15,
 PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
-later. The core and middleware depend only on their contracts, not an HTTP
+later. For `PdoStore`: ext-pdo with the driver of PostgreSQL, MySQL, MariaDB or
+SQLite 3.24 or later. The core and middleware depend only on their contracts, not an HTTP
 implementation. The runnable example and tests use
 [KaririCode HTTP](https://github.com/KaririCode-PHP/http) as the PSR-17 implementation.
 
@@ -132,15 +182,24 @@ $createOrder = new class ($psr17) implements RequestHandlerInterface {
     }
 };
 
+$key = bin2hex(random_bytes(16));   // one key for each operation: the client keeps it and sends it again on a retry
+
 $post = static fn(string $body): ServerRequestInterface => $psr17->createServerRequest('POST', 'https://example.test/orders')
-    ->withHeader('Idempotency-Key', '"8e03978e-40d5-43e8-bc93-6894a57f9324"')
+    ->withHeader('Idempotency-Key', '"' . $key . '"')
     ->withBody($psr17->createStream($body));
 
-echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine('Location'), "\n";   // /orders/1
-echo $middleware->process($post('{"total":120.5}'), $createOrder)->getHeaderLine('Location'), "\n";   // /orders/1, replayed
-echo $middleware->process($post('{"total":99}'), $createOrder)->getStatusCode(), "\n";               // 422
-echo $createOrder->orders, "\n";                                                                     // 1
+$first = $middleware->process($post('{"total":120.5}'), $createOrder);
+$retry = $middleware->process($post('{"total":120.5}'), $createOrder);   // replayed, the handler does not run
+$other = $middleware->process($post('{"total":99}'), $createOrder);      // the same key, another request
+
+assert($first->getHeaderLine('Location') === '/orders/1' && $retry->getHeaderLine('Location') === '/orders/1');
+assert($other->getStatusCode() === 422 && $createOrder->orders === 1);
+
+echo $first->getHeaderLine('Location'), ' ', $retry->getHeaderLine('Location'), ' ', $other->getStatusCode(), ' ', $createOrder->orders, "\n";
 ```
+
+It prints `/orders/1 /orders/1 422 1`: two answers with the same location, one
+refusal and one order.
 
 In an application, resolve the scope from the authenticated principal or
 tenant set by trusted middleware, not a client-supplied header. Use a shared
@@ -181,8 +240,12 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
   another. Run the middleware after authentication.
 - **The fingerprint** is, by default, a SHA-256 of the method, the path, the
   query, the Content-Type and the body, so a key reused for another
-  operation is 422 too. `fingerprint:` takes a closure of the request and
-  its body to fingerprint only part of it, as the draft allows.
+  operation is 422 too. PHP parses a `multipart/form-data` POST itself and
+  leaves its body empty: there the fields and the name, type and size of each
+  file count in its place, without the boundary, unless something before the
+  middleware parsed the form into an object. `fingerprint:` takes a closure
+  of the request and its body to fingerprint only part of it, as the draft
+  allows.
 - **Methods**: `methods: ['POST', 'PATCH', 'DELETE']` guards more.
 - **Times**: `new Idempotency($store, ttlSeconds: 86400, lockSeconds: 60)`;
   a completed key lives for its time to live, and a key in flight stays
@@ -214,8 +277,8 @@ $redis->connect('127.0.0.1', 6379);
 $idempotency = new Idempotency(new RedisStore($redis, prefix: 'shop:idempotency:'), ttlSeconds: 86400, lockSeconds: 30);
 ```
 
-Each step is one Lua script over one key, which Redis Cluster routes; the
-connection must not use `OPT_SERIALIZER`.
+Each step is one Lua script over one key. The store takes a `\Redis` connection,
+not `\RedisCluster`, and the connection must not use `OPT_SERIALIZER`.
 
 Both give a key back when its time ends, and then the same request runs again.
 When it must not, the key belongs in the database that the request changes.
@@ -257,9 +320,10 @@ again. `eraseExpiredResults()` erases the results whose time ended.
 A database can end the transaction under the work: MySQL and MariaDB roll all of
 it back on a deadlock. A work that takes that for a passing failure and goes on
 does not run twice. There what it still writes is rolled back too, and on the
-other databases its key stays, `Interrupted`. This is what `transactional()` of
-the store does. The one of kariricode/orm 8.2 does not, so on MySQL and MariaDB
-use the one of the store.
+other databases its key stays, `Interrupted`, unless another request took the key
+between the end of the transaction and the end of the work. This is what
+`transactional()` of the store does. The one of kariricode/orm 8.2 does not, so on
+MySQL and MariaDB use the one of the store.
 
 Over `PdoStore` the middleware needs the same transaction, and is not built
 without it. A handler that writes and then answers 409 has its write rolled back
@@ -314,7 +378,9 @@ such proof. The claim that `begin()` gives a repeated request settles nothing
 
 Another store implements
 `Contract\IdempotencyStore`, with three atomic steps: `claim()`,
-`complete()` and `release()`.
+`complete()` and `release()`. Keep the parameter names of the interface: the
+library calls these methods with named arguments, and a renamed parameter fails
+when the method is called.
 
 ## Without HTTP
 
@@ -348,13 +414,38 @@ echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // inv
 
 ## Limits
 
-- A request that runs longer than the lock of its key can run twice, when a
-  retry claims the key after the lock ends.
+- Over `RedisStore` and `InMemoryStore`, a request that runs longer than the lock
+  of its key can run twice, when a retry claims the key after the lock ends, and
+  so can one repeated after the time to live. `PdoStore` does neither
+  ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
+  [ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- Over `RedisStore` and `InMemoryStore`, a request that ran but whose result could
+  not be kept, because the process died or the store failed before `complete()`,
+  runs again when it is repeated after the lock. For a payment, use `PdoStore` and
+  commit the claim before the call
+  ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- The default fingerprint does not read the files of a `multipart/form-data`
+  request that PHP parsed: another file with the same name, type and size looks
+  like the same request. Where that matters, give a `fingerprint:` closure that
+  hashes them. When the body still holds the form, as for a PATCH, a retry with a
+  new boundary is another request, 422
+  ([SPEC-001 §5](docs/spec/SPEC-001-idempotency.md#5-the-http-edge)).
+- `RedisStore` knows only what Redis still holds: a key that Redis evicts, or loses
+  in a restart or a failover, lets the same request run again. Where that must not
+  happen, use `PdoStore`
+  ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- An effect outside the database is not covered by the transaction of
+  `PdoStore`: after a crash the application settles the key
+  ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
 - The bodies of a guarded request and of its response are read whole, and a
-  kept response stays in the store for the time to live of its key.
-- The memory store does not share its keys between processes.
+  kept response stays in the store for the time to live of its key
+  ([ADR-003](docs/adr/ADR-003-the-http-edge.md)). `PdoStore` stops sending it
+  then, but the row holds it until `eraseExpiredResults()` runs: schedule it.
+- The memory store does not share its keys between processes
+  ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md)).
 - The answers use the problem type `about:blank`; the page given as
-  `documentation` explains them.
+  `documentation` explains them
+  ([ADR-003](docs/adr/ADR-003-the-http-edge.md)).
 
 [SPEC-001 §6](docs/spec/SPEC-001-idempotency.md#6-known-limits) lists them
 with their reasons.
@@ -370,7 +461,7 @@ with their reasons.
 | `src/Enum` | 1 | `Outcome` |
 | `src/Integration/Http` | 3 | `IdempotencyMiddleware`, and the `KeyField` parser and `ResponseRecord` codec (`@internal`) |
 | `src/Exception` | 8 | `IdempotencyCode`, `IdempotencyException` and six final exceptions, one per code |
-| `tests` | 23 | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
+| `tests` | — | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
 
 Details: [docs/README.md](docs/README.md). Working on the package:
 [CONTRIBUTING.md](CONTRIBUTING.md). Security policy:
@@ -430,14 +521,11 @@ try {
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and
-ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). The quality
-record of 1.1.1 is
-[QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
+This revision declares KaririCode Specification 4.11.0, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | 4.8.1 |
+| KaririCode Specification | 4.11.0 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | IDEM 5500–5599 |
@@ -458,9 +546,16 @@ requirements the package touches, with the tests behind them:
 | PSR | PSR-7 2.0, PSR-15 1.0, PSR-17 1.1, PSR-20 1.0 |
 
 Releases follow Semantic Versioning: the `@api` types keep their signatures
-within a major version; `@internal` ones may change.
+within a major version; `@internal` ones may change. The table that
+`PdoStore::createTable()` describes is covered too, with its columns and their
+types, because applications create it in their own migrations. Message texts,
+performance and the format of a value stored in Redis are not covered.
 
 ## Development
+
+The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit)
+(`kcode`). Install once the release that [ci.yml](.github/workflows/ci.yml) pins
+by version and SHA-256, then:
 
 ```bash
 composer install   # the runtime and KaririCode HTTP fixture, from composer.lock
@@ -482,7 +577,9 @@ of a server that is not there are skipped.
   [claims and stores](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
   [the HTTP edge](docs/adr/ADR-003-the-http-edge.md),
   [exceptions](docs/adr/ADR-004-exceptions-and-the-idem-code-block.md),
-  [the instruction lane](docs/adr/ADR-005-instruction-lane.md).
+  [the instruction lane](docs/adr/ADR-005-instruction-lane.md),
+  [the store in the transaction](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md).
+- [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md): the quality record.
 
 ## Security
 
@@ -499,4 +596,4 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+[MIT](https://github.com/KaririCode-PHP/devkit/blob/main/LICENSE) © Walmir Silva / KaririCode Framework

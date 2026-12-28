@@ -33,7 +33,23 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $store->claim($key, $pending, lockSeconds: 60);   // outside a transaction: IDEM_5521
+ * ```php
+ * use KaririCode\Idempotency\Core\Store\PdoStore;
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\Exception\TransactionBoundaryException;
+ * use KaririCode\Idempotency\ValueObject\Entry;
+ *
+ * $pdo = new PDO('sqlite::memory:');
+ * $pdo->exec(PdoStore::createTable('sqlite'));
+ * $pending = new Entry(token: str_repeat('a1', 16), fingerprint: 'order-991');
+ *
+ * try {
+ *     (new PdoStore($pdo))->claim('pay-991', $pending, lockSeconds: 60);   // no transaction
+ * } catch (TransactionBoundaryException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::TransactionBoundary);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-004, ADR-006.
  *

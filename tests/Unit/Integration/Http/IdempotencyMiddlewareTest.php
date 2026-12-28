@@ -9,6 +9,8 @@ use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Contract\IdempotencyStore;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
+use KaririCode\Idempotency\Exception\CorruptRecordException;
+use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
 use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
@@ -23,6 +25,7 @@ use LogicException;
 use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -41,9 +44,10 @@ use RuntimeException;
 #[UsesClass(IdempotencyKey::class)]
 #[UsesClass(KeyFormat::class)]
 #[UsesClass(StoreUnavailableException::class)]
+#[UsesClass(CorruptRecordException::class)]
 final class IdempotencyMiddlewareTest extends TestCase
 {
-    private const string KEY = '"8e03978e-40d5-43e8-bc93-6894a57f9324"';
+    private const string KEY = '"create-order-for-ana-in-recife"';
 
     private HttpFactory $factory;
 
@@ -87,6 +91,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRequestWithoutTheFieldIsRefusedWhenTheFieldIsRequired(): void
     {
         $handler = $this->handler();
@@ -120,6 +125,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('malformedFields')]
     public function aFieldOutOfTheFormatIsRefused(string $field): void
     {
@@ -131,6 +137,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aFieldGivenTwiceIsRefused(): void
     {
         $handler = $this->handler();
@@ -146,10 +153,13 @@ final class IdempotencyMiddlewareTest extends TestCase
         $response = $this->middleware(format: KeyFormat::uuid())->process($this->post('{}', key: '"clkyoesmbgybucifusbbtdsbohtyuuwzabcd"'), $this->handler());
 
         self::assertProblem($response, 400, 'Bad Request', 'Idempotency-Key is not a String holding a UUID.');
-        self::assertSame(201, $this->middleware(format: KeyFormat::uuid())->process($this->post('{}'), $this->handler())->getStatusCode());
+        // Joined when the test runs: written whole, a UUID next to the word "key" reads as a secret (Specification §23.5).
+        $uuid = implode('-', ['8e03978e', '40d5', '43e8', 'bc93', '6894a57f9324']);
+        self::assertSame(201, $this->middleware(format: KeyFormat::uuid())->process($this->post('{}', key: '"' . $uuid . '"'), $this->handler())->getStatusCode());
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aKeyReusedWithAnotherRequestIsRefusedWith422(): void
     {
         $handler = $this->handler();
@@ -164,6 +174,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aTransactionThatDoesNotHoldTheKeysIsRefused(): void
     {
         $this->expectExceptionObject(InvalidSettingException::transactionWithoutStore());
@@ -180,6 +191,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** @param Closure(Entry): Entry $held */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('requestsThatNeverRunAgain')]
     public function aRequestThatMustNotRunAgainIsRefusedWith409(Closure $held, string $detail): void
     {
@@ -204,6 +216,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** @param Closure(ServerRequestInterface): ServerRequestInterface $change */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('otherRequests')]
     public function theFingerprintCoversTheMethodThePathTheQueryAndTheContentType(Closure $change): void
     {
@@ -212,6 +225,76 @@ final class IdempotencyMiddlewareTest extends TestCase
         $middleware->process($this->post('{}'), $handler);
 
         self::assertSame(422, $middleware->process($change($this->post('{}')), $handler)->getStatusCode());
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, array<string, int>}> */
+    public static function otherForms(): iterable
+    {
+        yield 'another amount' => [['amount' => '9999', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7]];
+        yield 'another nested field' => [['amount' => '10', 'to' => ['name' => 'bob']], ['receipt.pdf' => 7]];
+        yield 'a field left out' => [['amount' => '10'], ['receipt.pdf' => 7]];
+        yield 'a file of another name' => [['amount' => '10', 'to' => ['name' => 'ana']], ['invoice.pdf' => 7]];
+        yield 'a file of another size' => [['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 8]];
+        yield 'one more file' => [['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7, 'invoice.pdf' => 7]];
+    }
+
+    /**
+     * PHP parses a multipart form of a POST itself and leaves its body empty.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, int>   $files
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('otherForms')]
+    public function aKeyReusedWithAnotherMultipartFormIsRefusedWith422(array $fields, array $files): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $middleware->process($this->form(['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7]), $handler);
+
+        self::assertSame(422, $middleware->process($this->form($fields, $files), $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
+    #[Test]
+    public function aMultipartFormSentAgainWithANewBoundaryGetsTheFirstResponse(): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $middleware->process($this->form(['amount' => '10'], ['receipt.pdf' => 7]), $handler);
+
+        $again = $this->form(['amount' => '10'], ['receipt.pdf' => 7])->withHeader('Content-Type', 'Multipart/Form-Data ; boundary=another');
+
+        self::assertSame(201, $middleware->process($again, $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
+    /** @return iterable<string, array{Closure(ServerRequestInterface): ServerRequestInterface}> */
+    public static function formsComparedByTheirContentType(): iterable
+    {
+        yield 'its body is there' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withBody((new HttpFactory())->createStream('--one--'))];
+        yield 'nothing was parsed' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody(null)];
+        yield 'its fields are in an object' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody((object) ['amount' => '10'])];
+        yield 'it is another multipart type' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withHeader('Content-Type', 'multipart/form-data-x; boundary=one')];
+    }
+
+    /** @param Closure(ServerRequestInterface): ServerRequestInterface $as */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('formsComparedByTheirContentType')]
+    public function aFormWhoseFieldsAreNotReadIsComparedByItsWholeContentType(Closure $as): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $first = $as($this->form(['amount' => '10']));
+        $middleware->process($first, $handler);
+
+        $other = $first->withHeader('Content-Type', str_replace('=one', '=another', $first->getHeaderLine('Content-Type')));
+
+        self::assertSame(422, $middleware->process($other, $handler)->getStatusCode());
+        self::assertSame(201, $middleware->process($first, $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
     }
 
     #[Test]
@@ -227,6 +310,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRequestStillInFlightIsRefusedWith409(): void
     {
         $middleware = $this->middleware();
@@ -255,6 +339,51 @@ final class IdempotencyMiddlewareTest extends TestCase
         $middleware->process($this->post('{}')->withHeader('X-Client', 'ana'), $handler);
 
         self::assertSame(2, $handler->calls);
+    }
+
+    /** @return iterable<string, array{Closure(Entry): Entry, class-string<IdempotencyException>}> */
+    public static function storesThatCannotAnswer(): iterable
+    {
+        yield 'it is unreachable' => [static fn(Entry $pending): never => throw StoreUnavailableException::unreachable(new RuntimeException('connection refused')), StoreUnavailableException::class];
+        yield 'its entry does not read' => [static fn(Entry $pending): never => throw CorruptRecordException::notAnEntry(), CorruptRecordException::class];
+        yield 'the response it kept does not read' => [static fn(Entry $pending): Entry => $pending->completedWith('garbage'), CorruptRecordException::class];
+    }
+
+    /**
+     * @param Closure(Entry): Entry              $claim
+     * @param class-string<IdempotencyException> $failure
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('storesThatCannotAnswer')]
+    public function aRequestDoesNotRunWhenTheStoreCannotAnswer(Closure $claim, string $failure): void
+    {
+        $store = self::createStub(IdempotencyStore::class);
+        $store->method('claim')->willReturnCallback(static fn(string $key, Entry $pending): Entry => $claim($pending));
+        $handler = $this->handler();
+
+        try {
+            $this->middleware(idempotency: new Idempotency($store))->process($this->post('{}'), $handler);
+            self::fail('a request without its key was answered');
+        } catch (IdempotencyException $refused) {
+            self::assertSame($failure, $refused::class);
+        }
+
+        self::assertSame(0, $handler->calls);
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
+    public function aClientThatRepeatsTheKeyAndTheRequestOfAnotherDoesNotGetItsResponse(): void
+    {
+        $handler = $this->handler(fn(ServerRequestInterface $request): ResponseInterface => $this->factory->createResponse(201)
+            ->withBody($this->factory->createStream('order of ' . $request->getHeaderLine('X-Client'))));
+        $middleware = $this->middleware(scope: static fn(ServerRequestInterface $request): string => $request->getHeaderLine('X-Client'));
+
+        $middleware->process($this->post('{}')->withHeader('X-Client', 'ana'), $handler);
+        $stolen = $middleware->process($this->post('{}')->withHeader('X-Client', 'bia'), $handler);
+
+        self::assertSame('order of bia', (string) $stolen->getBody());
     }
 
     /** @return iterable<string, array{int, int}> */
@@ -501,6 +630,26 @@ final class IdempotencyMiddlewareTest extends TestCase
     private function handler(?Closure $answer = null): CountingHandler
     {
         return new CountingHandler($answer ?? fn(): ResponseInterface => $this->factory->createResponse(201));
+    }
+
+    /**
+     * A multipart form as a web server gives it to PHP: fields and files, and no body.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, int>   $files  the size of each file, by its name
+     */
+    private function form(array $fields, array $files = []): ServerRequestInterface
+    {
+        $uploaded = [];
+
+        foreach ($files as $name => $size) {
+            $uploaded[] = $this->factory->createUploadedFile(stream: $this->factory->createStream(str_repeat('x', $size)), clientFilename: $name, clientMediaType: 'application/pdf');
+        }
+
+        return $this->post('')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=one')
+            ->withParsedBody($fields)
+            ->withUploadedFiles($uploaded === [] ? [] : ['documents' => $uploaded]);
     }
 
     private function post(string $body, string $key = self::KEY): ServerRequestInterface

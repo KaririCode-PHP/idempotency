@@ -14,7 +14,8 @@ use KaririCode\Idempotency\Enum\Outcome;
  * The answer Idempotency::begin() gives for a key in a scope: Acquired
  * with the entry that now holds the key, which complete() or abandon()
  * takes back; Replayed with the payload of the request that ran before;
- * Outstanding or Mismatched with neither.
+ * Outstanding, Mismatched or Expired with neither; Interrupted with the entry
+ * only when recover() gives it, so that claim alone can be settled.
  *
  * Preconditions: built by begin(); the named constructors set the members
  * each outcome has.
@@ -25,8 +26,22 @@ use KaririCode\Idempotency\Enum\Outcome;
  *
  * Example:
  *
- *     $claim = $idempotency->begin($key, $fingerprint, scope: $userId);
- *     match ($claim->outcome) { Outcome::Acquired => …, Outcome::Replayed => $claim->payload, … };
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Enum\Outcome;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $idempotency = new Idempotency(new InMemoryStore());
+ * $claim = $idempotency->begin(new IdempotencyKey('order-991-payment-1'), 'amount=4990');
+ *
+ * $answer = match ($claim->outcome) {
+ *     Outcome::Acquired => 'charge the card',
+ *     Outcome::Replayed => $claim->payload,
+ *     default => 'refuse',
+ * };
+ * assert($answer === 'charge the card' && $claim->entry?->payload === null);
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.6;
  * ADR-001, ADR-002.

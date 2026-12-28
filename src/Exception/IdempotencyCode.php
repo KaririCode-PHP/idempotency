@@ -26,7 +26,14 @@ use Override;
  *
  * Example:
  *
- *     $error->errorCode === IdempotencyCode::StoreUnavailable; // IDEM_5540
+ * ```php
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ *
+ * $code = IdempotencyCode::StoreUnavailable;
+ *
+ * assert($code->value === 5540 && IdempotencyCode::prefix() === 'IDEM');
+ * assert(IdempotencyCode::from(5500) === IdempotencyCode::InvalidKey);
+ * ```
  *
  * References: ADR-004; kariricode/exception, CODE-BLOCKS.md.
  *

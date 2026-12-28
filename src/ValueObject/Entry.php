@@ -24,8 +24,16 @@ namespace KaririCode\Idempotency\ValueObject;
  *
  * Example:
  *
- *     $done = $pending->completedWith($payload);   // the same token and fingerprint, with the payload
- *     $done->pending() == $pending;                 // true
+ * ```php
+ * use KaririCode\Idempotency\ValueObject\Entry;
+ *
+ * $pending = new Entry(token: str_repeat('a1', 16), fingerprint: 'amount=4990');
+ * $done = $pending->completedWith('receipt-17');
+ *
+ * assert($done->payload === 'receipt-17' && $done->token === $pending->token);
+ * assert($done->pending() == $pending);
+ * assert($pending->interrupted()->lockExpired);
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.4, §2.6;
  * ADR-002.

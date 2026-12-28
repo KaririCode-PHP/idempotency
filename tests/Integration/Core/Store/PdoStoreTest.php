@@ -29,6 +29,7 @@ use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -57,7 +58,7 @@ final class PdoStoreTest extends TestCase
 {
     use UsesDatabases;
 
-    private const string TOKEN = '0123456789abcdef0123456789abcdef';
+    private const string TOKEN = 'abababababababababababababababab';
 
     private const string OTHER = 'ffffffffffffffffffffffffffffffff';
 
@@ -88,6 +89,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aClaimOutsideATransactionIsRefusedAndWritesNothing(string $driver): void
     {
@@ -232,6 +234,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aKeyIsNotGivenBackWhereWhatItsRequestWroteCouldCommitWithoutIt(string $driver): void
     {
@@ -300,6 +303,7 @@ final class PdoStoreTest extends TestCase
      * statement by itself, so the key stays, without a result.
      */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aWorkThatOutlivesItsTransactionNeverRunsTwice(string $driver): void
     {
@@ -361,6 +365,7 @@ final class PdoStoreTest extends TestCase
 
     /** The work swallows a failure that cost it its key, and returns as if nothing had happened. */
     #[Test]
+    #[Group('fail-closed')]
     #[TestWith(['mysql', 'ROLLBACK', TransactionBoundaryException::class])]
     #[TestWith(['pgsql', 'INSERT INTO a_table_that_is_not_there VALUES (1)', StoreUnavailableException::class])]
     public function nothingCommitsWithoutTheKeysThatItsWorkClaimed(string $driver, string $statement, string $failure): void
@@ -389,6 +394,7 @@ final class PdoStoreTest extends TestCase
 
     /** The one that waits for the key gets it at the deadlock, while the first one still writes. */
     #[Test]
+    #[Group('fail-closed')]
     public function aDeadlockThatTheWorkIgnoresLeavesTheEffectToTheRequestThatWaited(): void
     {
         $pdo = $this->database('mysql');
@@ -449,6 +455,7 @@ final class PdoStoreTest extends TestCase
 
     /** Turning autocommit on commits what is open, so it stays off after a rollback that failed. */
     #[Test]
+    #[Group('fail-closed')]
     #[TestWith([LostConnection::class])]
     #[TestWith([SilentConnection::class])]
     public function whatWasNotRolledBackIsNotCommittedByTheStore(string $connection): void
@@ -489,6 +496,7 @@ final class PdoStoreTest extends TestCase
 
     /** @param class-string<PDO> $connection */
     #[Test]
+    #[Group('fail-closed')]
     #[TestWith([LostConnection::class, 'failed a statement', 2])]
     #[TestWith([SilentConnection::class, 'refused a command', 1])]
     public function aRollbackThatFailsIsWhatFailsAndKeepsItsFirstCause(string $connection, string $reason, int $causes): void
@@ -516,6 +524,7 @@ final class PdoStoreTest extends TestCase
 
     /** SQLite refuses to commit while another connection reads. */
     #[Test]
+    #[Group('fail-closed')]
     #[TestWith([PDO::ERRMODE_EXCEPTION, 'failed a statement'])]
     #[TestWith([PDO::ERRMODE_SILENT, 'refused a command'])]
     public function aTransactionThatDoesNotCommitIsNotASuccess(int $mode, string $reason): void
@@ -539,6 +548,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function onlyThePendingEntryOfTheSameTokenIsCompletedOrReleased(string $driver): void
     {
@@ -597,6 +607,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aSecondTransactionWaitsForTheFirstAndNeverRunsBesideIt(string $driver): void
     {
@@ -674,6 +685,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('rowsThatAreNoEntry')]
     public function aRowThatIsNoEntryIsRefused(string $change): void
     {
@@ -690,6 +702,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aKeyThatTheDatabaseNeitherKeepsNorShowsIsNotOurs(): void
     {
         $pdo = $this->database('sqlite');
@@ -702,6 +715,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aStatementThatFailsIsAStoreThatIsUnavailable(): void
     {
         $pdo = $this->connect('sqlite');
@@ -722,6 +736,7 @@ final class PdoStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aSilentConnectionThatRefusesTheValuesIsAStoreThatIsUnavailable(): void
     {
         $pdo = $this->database('sqlite');

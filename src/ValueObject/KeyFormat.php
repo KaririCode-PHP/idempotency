@@ -28,8 +28,15 @@ use KaririCode\Idempotency\Exception\InvalidSettingException;
  *
  * Example:
  *
- *     (new KeyFormat())->accepts('8e03978e-40d5-43e8-bc93-6894a57f9324');   // true
- *     KeyFormat::uuid()->accepts('clkyoesmbgybucifusbbtdsbohtyuuwz');        // false
+ * ```php
+ * use KaririCode\Idempotency\ValueObject\KeyFormat;
+ *
+ * $format = new KeyFormat(minLength: 16, maxLength: 64);
+ *
+ * assert($format->accepts('order-991-payment-1'));
+ * assert(!$format->accepts('order-991'));                          // too short to be safe
+ * assert(!KeyFormat::uuid()->accepts('order-991-payment-1'));
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.2, §5;
  * RFC 3986 §2.3; RFC 9562 §4; ADR-001.
