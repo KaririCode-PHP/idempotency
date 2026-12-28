@@ -63,13 +63,40 @@ use Throwable;
  *
  * Example:
  *
- *     $middleware = new IdempotencyMiddleware(
- *         idempotency: new Idempotency(new RedisStore($redis)),
- *         scope: static fn(ServerRequestInterface $request): string => (string) $request->getAttribute('principal'),
- *         responses: $psr17,
- *         streams: $psr17,
- *         documentation: 'https://developer.example.com/idempotency',
- *     );
+ * ```php
+ * use KaririCode\Http\Core\Factory\HttpFactory;
+ * use KaririCode\Http\Core\Message\Response;
+ * use KaririCode\Http\Core\Message\ServerRequest;
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
+ * use Psr\Http\Message\ResponseInterface;
+ * use Psr\Http\Message\ServerRequestInterface;
+ * use Psr\Http\Server\RequestHandlerInterface;
+ *
+ * $http = new HttpFactory();
+ * $middleware = new IdempotencyMiddleware(
+ *     idempotency: new Idempotency(new InMemoryStore()),
+ *     scope: static fn (ServerRequestInterface $request): string => 'customer-7',
+ *     responses: $http,
+ *     streams: $http,
+ * );
+ * $orders = new class implements RequestHandlerInterface {
+ *     public int $placed = 0;
+ *
+ *     public function handle(ServerRequestInterface $request): ResponseInterface
+ *     {
+ *         $body = (new HttpFactory())->createStream('order ' . ++$this->placed);
+ *
+ *         return new Response(201, body: $body);
+ *     }
+ * };
+ * $post = new ServerRequest('POST', '/orders', ['Idempotency-Key' => '"order-991-payment-1"']);
+ * $middleware->process($post, $orders);
+ * $retry = $middleware->process($post, $orders);
+ *
+ * assert((string) $retry->getBody() === 'order 1' && $orders->placed === 1);
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2, §5;
  * RFC 9457; RFC 9110 §9.2.2, §15.5.10, §15.5.21; PSR-15; ADR-003,

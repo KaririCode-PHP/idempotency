@@ -31,7 +31,25 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $idempotency->complete($replayed, $payload);   // ClaimNotAcquiredException IDEM_5520
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Exception\ClaimNotAcquiredException;
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $idempotency = new Idempotency(new InMemoryStore());
+ * $key = new IdempotencyKey('order-991-payment-1');
+ * $idempotency->begin($key, 'amount=4990');
+ * $second = $idempotency->begin($key, 'amount=4990');   // Outstanding: it holds no lock
+ *
+ * try {
+ *     $idempotency->complete($second, 'receipt-17');
+ * } catch (ClaimNotAcquiredException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::ClaimNotAcquired);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-002, ADR-004.
  *

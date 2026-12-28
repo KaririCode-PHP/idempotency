@@ -40,8 +40,22 @@ use KaririCode\Idempotency\ValueObject\IdempotencyKey;
  *
  * Example:
  *
- *     $claim = $idempotency->begin(new IdempotencyKey($messageId), hash('sha256', $body), scope: $tenant);
- *     if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $handle($body)); }
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Enum\Outcome;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $idempotency = new Idempotency(new InMemoryStore());
+ * $key = new IdempotencyKey('order-991-payment-1');
+ *
+ * $claim = $idempotency->begin($key, 'amount=4990', scope: 'customer-7');
+ * assert($claim->outcome === Outcome::Acquired);   // run the request now
+ * $idempotency->complete($claim, 'receipt-17');
+ *
+ * $retry = $idempotency->begin($key, 'amount=4990', scope: 'customer-7');
+ * assert($retry->outcome === Outcome::Replayed && $retry->payload === 'receipt-17');
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.2–§2.6;
  * ARFA 1.3 P4; ADR-001, ADR-002, ADR-006; SPEC-001 §3.

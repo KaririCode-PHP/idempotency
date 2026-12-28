@@ -34,7 +34,20 @@ use Throwable;
  *
  * Example:
  *
- *     $store->claim($key, $entry, 60);   // StoreUnavailableException IDEM_5540 when Redis is down
+ * ```php
+ * use KaririCode\Idempotency\Core\Store\PdoStore;
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\Exception\StoreUnavailableException;
+ *
+ * $store = new PdoStore(new PDO('sqlite::memory:'));   // the table was never created
+ *
+ * try {
+ *     $store->held('pay-991');
+ * } catch (StoreUnavailableException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::StoreUnavailable);
+ * }
+ * assert(isset($refused));   // fail closed: do not run the request
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-002, ADR-004.
  *

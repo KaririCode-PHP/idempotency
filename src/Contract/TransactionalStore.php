@@ -29,7 +29,21 @@ use KaririCode\Idempotency\ValueObject\Entry;
  *
  * Example:
  *
- *     $held = $store->held($key);   // null: nothing holds the key
+ * ```php
+ * use KaririCode\Idempotency\Core\Store\PdoStore;
+ * use KaririCode\Idempotency\ValueObject\Entry;
+ *
+ * $pdo = new PDO('sqlite::memory:');
+ * $pdo->exec(PdoStore::createTable('sqlite'));
+ * $store = new PdoStore($pdo);
+ * $pending = new Entry(token: str_repeat('a1', 16), fingerprint: 'order-991');
+ *
+ * // the claim commits together with whatever the work writes
+ * $store->transactional(fn () => $store->claim('pay-991', $pending, lockSeconds: 60));
+ *
+ * assert($store->held('pay-991')?->fingerprint === 'order-991');
+ * assert($store->held('pay-992') === null);   // nothing holds the key
+ * ```
  *
  * References: ASVS 5.0 V2.3.3; ADR-006.
  *

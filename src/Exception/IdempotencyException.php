@@ -23,7 +23,18 @@ use Throwable;
  *
  * Example:
  *
- *     try { $claim = $idempotency->begin($key, $fingerprint); } catch (IdempotencyException $e) { $log->error($e->getMessage()); }
+ * ```php
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\Exception\IdempotencyException;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * try {
+ *     new IdempotencyKey('short');
+ * } catch (IdempotencyException $refused) {   // any failure of the package
+ *     assert($refused->errorCode === IdempotencyCode::InvalidKey);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: ADR-004.
  *

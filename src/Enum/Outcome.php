@@ -26,7 +26,19 @@ namespace KaririCode\Idempotency\Enum;
  *
  * Example:
  *
- *     if ($claim->outcome === Outcome::Replayed) { return $claim->payload; }
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Enum\Outcome;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $idempotency = new Idempotency(new InMemoryStore());
+ * $key = new IdempotencyKey('order-991-payment-1');
+ * $idempotency->begin($key, 'amount=4990');   // still in flight
+ *
+ * assert($idempotency->begin($key, 'amount=4990')->outcome === Outcome::Outstanding);
+ * assert($idempotency->begin($key, 'amount=9999')->outcome === Outcome::Mismatched);
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.6, §2.7;
  * ADR-001, ADR-006.

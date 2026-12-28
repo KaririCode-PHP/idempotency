@@ -33,7 +33,20 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     $idempotency = new Idempotency(new InMemoryStore());
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $store = new InMemoryStore();
+ * $idempotency = new Idempotency($store);
+ *
+ * $claim = $idempotency->begin(new IdempotencyKey('order-991-payment-1'), 'amount=4990');
+ * assert(count($store) === 1);
+ *
+ * $idempotency->abandon($claim);   // the request failed: the key may run again
+ * assert(count($store) === 0);
+ * ```
  *
  * References: ADR-002; SPEC-001 §4.
  *

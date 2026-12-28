@@ -32,7 +32,19 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     new Idempotency($store, ttlSeconds: 0);   // InvalidSettingException IDEM_5570
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\Exception\InvalidSettingException;
+ *
+ * try {
+ *     new Idempotency(new InMemoryStore(), ttlSeconds: 0);
+ * } catch (InvalidSettingException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::InvalidSetting);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-002, ADR-003,
  * ADR-004.

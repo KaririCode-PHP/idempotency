@@ -33,7 +33,23 @@ use Throwable;
  *
  * Example:
  *
- *     $redis->set('idempotency:…', 'garbage'); $store->claim(…);   // CorruptRecordException IDEM_5541
+ * ```php
+ * use KaririCode\Idempotency\Core\Store\PdoStore;
+ * use KaririCode\Idempotency\Exception\CorruptRecordException;
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ *
+ * $pdo = new PDO('sqlite::memory:');
+ * $pdo->exec(PdoStore::createTable('sqlite'));
+ * $pdo->exec("INSERT INTO idempotency_keys (key_hash, token, fingerprint, claimed_at, locked_until)
+ *     VALUES ('pay-991', 'written-by-another-program', '?', 0, 0)");
+ *
+ * try {
+ *     (new PdoStore($pdo))->held('pay-991');
+ * } catch (CorruptRecordException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::CorruptRecord);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-002, ADR-003,
  * ADR-004.

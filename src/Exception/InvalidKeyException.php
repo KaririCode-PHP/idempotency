@@ -31,7 +31,19 @@ use KaririCode\Exception\ProtocolException;
  *
  * Example:
  *
- *     new IdempotencyKey('short');   // InvalidKeyException IDEM_5500
+ * ```php
+ * use KaririCode\Idempotency\Exception\IdempotencyCode;
+ * use KaririCode\Idempotency\Exception\InvalidKeyException;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ * use KaririCode\Idempotency\ValueObject\KeyFormat;
+ *
+ * try {
+ *     new IdempotencyKey('order-991-payment-1', KeyFormat::uuid());
+ * } catch (InvalidKeyException $refused) {
+ *     assert($refused->errorCode === IdempotencyCode::InvalidKey);
+ * }
+ * assert(isset($refused));
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.2, §5;
  * KaririCode Specification 4.8.1 §8.4; ADR-001, ADR-004.

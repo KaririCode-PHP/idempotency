@@ -26,8 +26,22 @@ use KaririCode\Idempotency\Enum\Outcome;
  *
  * Example:
  *
- *     $claim = $idempotency->begin($key, $fingerprint, scope: $userId);
- *     match ($claim->outcome) { Outcome::Acquired => …, Outcome::Replayed => $claim->payload, … };
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\InMemoryStore;
+ * use KaririCode\Idempotency\Enum\Outcome;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $idempotency = new Idempotency(new InMemoryStore());
+ * $claim = $idempotency->begin(new IdempotencyKey('order-991-payment-1'), 'amount=4990');
+ *
+ * $answer = match ($claim->outcome) {
+ *     Outcome::Acquired => 'charge the card',
+ *     Outcome::Replayed => $claim->payload,
+ *     default => 'refuse',
+ * };
+ * assert($answer === 'charge the card' && $claim->entry?->payload === null);
+ * ```
  *
  * References: draft-ietf-httpapi-idempotency-key-header-09 §2.6;
  * ADR-001, ADR-002.

@@ -47,10 +47,25 @@ use Psr\Clock\ClockInterface;
  *
  * Example:
  *
- *     $store->transactional(function () use ($idempotency, $key, $digest, $addBook): void {
- *         $claim = $idempotency->begin($key, $digest);
- *         if ($claim->outcome === Outcome::Acquired) { $idempotency->complete($claim, $addBook()); }
- *     });
+ * ```php
+ * use KaririCode\Idempotency\Core\Idempotency;
+ * use KaririCode\Idempotency\Core\Store\PdoStore;
+ * use KaririCode\Idempotency\ValueObject\IdempotencyKey;
+ *
+ * $pdo = new PDO('sqlite::memory:');
+ * $pdo->exec(PdoStore::createTable('sqlite'));
+ * $store = new PdoStore($pdo);
+ * $idempotency = new Idempotency($store);
+ * $key = new IdempotencyKey('order-991-payment-1');
+ *
+ * $store->transactional(function () use ($idempotency, $key): void {
+ *     $claim = $idempotency->begin($key, 'amount=4990');
+ *     $idempotency->complete($claim, 'receipt-17');   // commits with the effect, or not at all
+ * });
+ *
+ * $retry = $store->transactional(fn () => $idempotency->begin($key, 'amount=4990'));
+ * assert($retry->payload === 'receipt-17');
+ * ```
  *
  * References: ASVS 5.0 V2.3.3, V15.4.2; ADR-006.
  *
