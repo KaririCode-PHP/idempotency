@@ -16,6 +16,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
   built by a named constructor. See its
   [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
+  An application that still needs 2.x stays on 1.1.2, the last release that accepts it; with a range such as
+  `^1.0`, Composer chooses that release.
 
 ## [1.1.2] — 2026-12-28
 
