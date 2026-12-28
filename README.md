@@ -272,8 +272,8 @@ $redis->connect('127.0.0.1', 6379);
 $idempotency = new Idempotency(new RedisStore($redis, prefix: 'shop:idempotency:'), ttlSeconds: 86400, lockSeconds: 30);
 ```
 
-Each step is one Lua script over one key, which Redis Cluster routes; the
-connection must not use `OPT_SERIALIZER`.
+Each step is one Lua script over one key. The store takes a `\Redis` connection,
+not `\RedisCluster`, and the connection must not use `OPT_SERIALIZER`.
 
 Both give a key back when its time ends, and then the same request runs again.
 When it must not, the key belongs in the database that the request changes.
@@ -411,6 +411,10 @@ echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // inv
   so can one repeated after the time to live. `PdoStore` does neither
   ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
   [ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- `RedisStore` knows only what Redis still holds: a key that Redis evicts, or loses
+  in a restart or a failover, lets the same request run again. Where that must not
+  happen, use `PdoStore`
+  ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
 - An effect outside the database is not covered by the transaction of
   `PdoStore`: after a crash the application settles the key
   ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).

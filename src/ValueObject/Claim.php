@@ -14,7 +14,8 @@ use KaririCode\Idempotency\Enum\Outcome;
  * The answer Idempotency::begin() gives for a key in a scope: Acquired
  * with the entry that now holds the key, which complete() or abandon()
  * takes back; Replayed with the payload of the request that ran before;
- * Outstanding or Mismatched with neither.
+ * Outstanding, Mismatched or Expired with neither; Interrupted with the entry
+ * only when recover() gives it, so that claim alone can be settled.
  *
  * Preconditions: built by begin(); the named constructors set the members
  * each outcome has.
