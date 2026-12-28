@@ -145,8 +145,9 @@ whose state is what it is for (ADR-002); nothing holds static state
 - The default fingerprint MUST be the SHA-256 of the method, the path, the
   query, the Content-Type and the body, joined by line feeds; a closure of
   the request and its body MAY replace it. When the body of a
-  `multipart/form-data` request is empty, as PHP leaves it, and its fields or
-  files were parsed, the media type without parameters MUST take the place of
+  `multipart/form-data` request is empty, as PHP leaves it, its parsed body is
+  not an object, and its fields or files were parsed, the media type without
+  parameters MUST take the place of
   the Content-Type, and the fields with the name, type, size and error of each
   file that of the body. The scope is a closure of the request
   (IdempotencyMiddlewareTest).

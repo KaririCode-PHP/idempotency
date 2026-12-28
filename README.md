@@ -242,7 +242,8 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
   query, the Content-Type and the body, so a key reused for another
   operation is 422 too. PHP parses a `multipart/form-data` POST itself and
   leaves its body empty: there the fields and the name, type and size of each
-  file count in its place, without the boundary. `fingerprint:` takes a closure
+  file count in its place, without the boundary, unless something before the
+  middleware parsed the form into an object. `fingerprint:` takes a closure
   of the request and its body to fingerprint only part of it, as the draft
   allows.
 - **Methods**: `methods: ['POST', 'PATCH', 'DELETE']` guards more.

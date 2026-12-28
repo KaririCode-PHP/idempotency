@@ -14,7 +14,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fields and the name, type and size of each file, and answers 422. A true retry
   gets its response also when the client made a new boundary; before, that was
   422. A multipart request kept by an earlier version, and repeated after the
-  update, is 422: it does not run again.
+  update, is 422: it does not run again under that key. The answer asks for a new
+  key, and with one it would run a second time: update when no client waits to
+  repeat such a request, or check first whether it ran.
 
 ### Changed
 
