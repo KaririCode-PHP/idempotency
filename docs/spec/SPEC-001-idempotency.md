@@ -103,7 +103,8 @@ whose state is what it is for (ADR-002); nothing holds static state
 - `transactional()` MUST NOT commit when its work no longer holds a key that it
   claimed. When the transaction ends while the work runs, what the work writes
   after that MUST NOT be left for a second run: on MySQL and MariaDB it MUST be
-  rolled back, and on the others the keys MUST stay without a result, and the
+  rolled back, and on the others the keys MUST stay without a result, but for one
+  that another request took before the work returned (§6), and the
   call fail with 5521. A transaction that was open before MUST be left as it is
   (PdoStoreTest, IdempotencyMiddlewareTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
@@ -181,7 +182,18 @@ whose state is what it is for (ADR-002); nothing holds static state
   the key, and the retry runs the request again: the work must be
   transactional.
 - **Memory.** The body of a guarded request and of its response are read
-  whole; a kept response stays in the store for the time to live of its key.
+  whole; a kept response stays in the store for the time to live of its key,
+  and in the table of `PdoStore` until `eraseExpiredResults()` runs.
+- **Files of a form.** PHP gives no body for a `multipart/form-data` POST, and
+  the default fingerprint does not read the contents of its files, because a
+  stream that does not rewind would reach the handler empty: where they matter,
+  the application gives a fingerprint of its own.
+- **A result that was not kept.** In `RedisStore` and `InMemoryStore` a request
+  that ran, and whose result the store did not take, runs again when it is
+  repeated after its lock.
+- **A transaction that ends under its work.** Outside MySQL and MariaDB the key
+  is free from that moment until the work returns. A request that takes it then
+  runs too, and what both wrote may stay.
 - **The memory store** keeps the keys of one process: workers or nodes that
   do not share it run a retry again.
 - **The field.** A key holds only the characters of its format, so a String

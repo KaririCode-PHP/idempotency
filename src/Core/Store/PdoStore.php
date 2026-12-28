@@ -128,7 +128,8 @@ final class PdoStore implements TransactionalStore
      * writes after that must not stay without its key. On MySQL it is written
      * in another transaction, because autocommit is off, and is rolled back.
      * On the others it may be committed already, so the keys stay, without a
-     * result, and that is what fails.
+     * result, and that is what fails. There a key is free until $work returns:
+     * a request that takes it before that runs too.
      *
      * @template T
      *

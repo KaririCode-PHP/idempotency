@@ -111,8 +111,9 @@ happened. To limit how often a client may call, use
 - **Times you choose.** How long a result is kept, up to 30 days, and how long a
   running request holds its key, up to one day.
   [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
-- **Store failures stop the request.** It fails with an exception instead of
-  running without protection. [Errors](#errors)
+- **Store failures stop the request.** When the store cannot claim the key, the
+  request fails with an exception instead of running without protection.
+  [Errors](#errors), and [Limits](#limits) for a failure after the request ran
 
 ## Requirements
 
@@ -318,9 +319,10 @@ again. `eraseExpiredResults()` erases the results whose time ended.
 A database can end the transaction under the work: MySQL and MariaDB roll all of
 it back on a deadlock. A work that takes that for a passing failure and goes on
 does not run twice. There what it still writes is rolled back too, and on the
-other databases its key stays, `Interrupted`. This is what `transactional()` of
-the store does. The one of kariricode/orm 8.2 does not, so on MySQL and MariaDB
-use the one of the store.
+other databases its key stays, `Interrupted`, unless another request took the key
+between the end of the transaction and the end of the work. This is what
+`transactional()` of the store does. The one of kariricode/orm 8.2 does not, so on
+MySQL and MariaDB use the one of the store.
 
 Over `PdoStore` the middleware needs the same transaction, and is not built
 without it. A handler that writes and then answers 409 has its write rolled back
@@ -416,6 +418,11 @@ echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // inv
   so can one repeated after the time to live. `PdoStore` does neither
   ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
   [ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- Over `RedisStore` and `InMemoryStore`, a request that ran but whose result could
+  not be kept, because the process died or the store failed before `complete()`,
+  runs again when it is repeated after the lock. For a payment, use `PdoStore` and
+  commit the claim before the call
+  ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
 - The default fingerprint does not read the files of a `multipart/form-data`
   request that PHP parsed: another file with the same name, type and size looks
   like the same request. Where that matters, give a `fingerprint:` closure that
@@ -431,7 +438,8 @@ echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // inv
   ([ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
 - The bodies of a guarded request and of its response are read whole, and a
   kept response stays in the store for the time to live of its key
-  ([ADR-003](docs/adr/ADR-003-the-http-edge.md)).
+  ([ADR-003](docs/adr/ADR-003-the-http-edge.md)). `PdoStore` stops sending it
+  then, but the row holds it until `eraseExpiredResults()` runs: schedule it.
 - The memory store does not share its keys between processes
   ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md)).
 - The answers use the problem type `about:blank`; the page given as

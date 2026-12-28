@@ -37,13 +37,13 @@ these things:
 | Threat | Defence |
 |---|---|
 | A request run twice after a crash, or because it is repeated much later | `PdoStore` commits the key, the effect and the result together, and time ends the result and never the key. A request that was cut off waits until the application settles it (SPEC-001 §4, ADR-006). `RedisStore` and `InMemoryStore` give a key back when its time ends |
-| A request run twice because the database ended its transaction, as on a deadlock, and its handler went on | `PdoStore::transactional()` rolls back what is written after that on MySQL and MariaDB, keeps the key without a result on the other databases, and commits nothing without its keys (SPEC-001 §4, ADR-006). The transaction of kariricode/orm 8.2 does not do that on MySQL and MariaDB |
+| A request run twice because the database ended its transaction, as on a deadlock, and its handler went on | `PdoStore::transactional()` rolls back what is written after that on MySQL and MariaDB, and on the other databases, where it may be committed already, keeps the key without a result, unless another request took the key before the work returned (SPEC-001 §4, ADR-006). The transaction of kariricode/orm 8.2 does not do that on MySQL and MariaDB |
 | A request run twice: two requests with one key at the same moment, on one node or on two | reading and claiming a key are one atomic step, a Lua script over one key in Redis (SPEC-001 §4, ADR-002) |
 | A request that outlived its lock undoing the claim that followed it | each claim has a token of 16 random bytes; complete and release change a key only while it holds the pending entry of that token |
 | One client receiving another's kept response, by guessing or reusing its key | keys live in a scope the application gives (the principal or the tenant), the default format asks for 16 characters or more, and the store sees a SHA-256 of the scope and the key (draft §5) |
 | A key reused for another request, to get a response kept for something else | the fingerprint covers the method, the path, the query, the Content-Type and the body; another fingerprint is 422. PHP gives no body for a `multipart/form-data` POST: there it covers the fields and the name, type and size of each file. A route where the contents of a file decide needs a `fingerprint:` closure over them |
 | A key that breaks the store or its scripts: injection, control characters, a huge value | a key is checked against the published format before it is used: 1 to 255 unreserved characters, or a UUID; the field is parsed by RFC 9651 |
-| A store that cannot answer letting requests run unguarded | the request is not run: 5540 or 5541, idempotency fails closed (`IdempotencyMiddlewareTest`) |
+| A store that cannot answer letting requests run unguarded | when the key cannot be claimed the request is not run: 5540 or 5541, idempotency fails closed (`IdempotencyMiddlewareTest`). When the store fails after the request ran, `RedisStore` and `InMemoryStore` let it run again once the lock ends; `PdoStore` rolls it back |
 | Session state replayed to someone else | `Set-Cookie` is never kept; neither are `Date` and the hop-by-hop fields |
 | Input in logs through an exception | messages name the rule and never repeat a key, a record or what Redis said (E-047) |
 
@@ -52,7 +52,8 @@ Out of scope, by design:
 - Authentication: the scope is only as good as the principal the
   application gives; run the middleware after authentication.
 - Encryption of the kept responses at rest: Redis holds them in clear for
-  the time to live of their keys; protect it as any store of the
+  the time to live of their keys, and the table of `PdoStore` until
+  `eraseExpiredResults()` runs; protect both as any store of the
   application's data.
 - Operations longer than the lock, and handlers that are not
   transactional: see SPEC-001 §6.
@@ -68,9 +69,9 @@ V14 and V15.
 | Requirement | Level | What the package does | Left to the application | Evidence |
 |---|---|---|---|---|
 | V2.2.1 input is validated against an expected structure and limits | 1 | the field is parsed by RFC 9651 and the key checked against the published format before it is used | publish the format and the page that documents it | `KeyFieldTest`, `KeyFormatTest`, `IdempotencyMiddlewareTest` |
-| V2.3.3 transactions at the level of the business logic succeed whole or are rolled back | 2 | `PdoStore` claims a key only inside the transaction of the effect, and the middleware rolls the write back with its key, also when the database ends the transaction under the handler | give the middleware the transaction of the store, and run the effect on its connection | `PdoStoreTest`, `IdempotencyMiddlewareTest` |
+| V2.3.3 transactions at the level of the business logic succeed whole or are rolled back | 2 | `PdoStore` claims a key only inside the transaction of the effect, and the middleware rolls the write back with its key; when the database ends the transaction under the handler, MySQL and MariaDB roll back the rest too, and on the others the key stays without a result | give the middleware the transaction of the store, and run the effect on its connection | `PdoStoreTest`, `IdempotencyMiddlewareTest` |
 | V2.3.4 business logic locks keep a limited resource from being booked twice | 2 | a key is claimed atomically, so a repeated request runs once | name the operations a key guards | `IdempotencyTest`, `RedisStoreTest` |
-| V14.2.2 sensitive data is not kept in caches, or is purged after use | 2 | a kept response lives for the time to live of its key, 1 second to 30 days, and `Set-Cookie` is never kept | choose the time to live; keep secrets out of responses a retry may get | `IdempotencyTest`, `ResponseRecordTest` |
+| V14.2.2 sensitive data is not kept in caches, or is purged after use | 2 | a kept response is sent again only for the time to live of its key, 1 second to 30 days; Redis deletes it then, and `PdoStore::eraseExpiredResults()` erases it from the table; `Set-Cookie` is never kept | choose the time to live; run `eraseExpiredResults()` on a schedule; keep secrets out of responses a retry may get | `IdempotencyTest`, `ResponseRecordTest` |
 | V15.4.2 checks of a resource's state and the actions on it are one atomic operation | 3 | claim, complete and release are each one Lua script over one key | use a shared store with several workers or nodes | `RedisStoreTest`, `InMemoryStoreTest` |
 
 ## Fail-closed suite

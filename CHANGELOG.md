@@ -18,16 +18,22 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Adopt signed, attested DevKit 1.14.0 and its first-party cognitive
-  complexity check (E-099), retaining the ceiling of 15 and all other
-  locked tool packages. CI verifies signed release provenance.
-- `composer security` also runs the fail-closed suite, the tests where a fault or
+- For contributors: DevKit 1.14.0 with its own cognitive complexity check, and
+  `composer security` also runs the fail-closed suite, the tests where a fault or
   hostile input must end in a refusal: `kcode test --group=fail-closed`.
 
 ### Documentation
 
+- The README, SECURITY.md and SPEC-001 state four limits that were missing: over
+  Redis or memory a request whose result could not be kept runs again after its
+  lock; the default fingerprint does not read the files of a
+  `multipart/form-data` form; `PdoStore` holds a result until
+  `eraseExpiredResults()` runs; and on databases other than MySQL and MariaDB
+  another request can take the key when a transaction ends under its work.
 - The README opens with what the library is for, its use cases and its feature
   families (Specification 4.11.0 §17.2, E-101).
+- Every public type has an example in its docblock, which runs unless it needs
+  Redis.
 - `Contract\IdempotencyStore` and the README say that a store must keep the
   parameter names of the interface, because the library calls it with named
   arguments.
