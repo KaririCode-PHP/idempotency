@@ -22,6 +22,10 @@ use KaririCode\Idempotency\ValueObject\Entry;
  * time to live. A TransactionalStore gives neither back: after its lock it
  * returns an interrupted entry, and after its time to live one without result.
  *
+ * The parameter names are part of the contract: the library calls these
+ * methods with named arguments, so an implementation keeps the names, or PHP
+ * fails the call with "Unknown named parameter".
+ *
  * Preconditions: keys are the hashes Idempotency derives, at most 64
  * characters; seconds are 1 or more.
  *

@@ -372,7 +372,9 @@ such proof. The claim that `begin()` gives a repeated request settles nothing
 
 Another store implements
 `Contract\IdempotencyStore`, with three atomic steps: `claim()`,
-`complete()` and `release()`.
+`complete()` and `release()`. Keep the parameter names of the interface: the
+library calls these methods with named arguments, and a renamed parameter fails
+when the method is called.
 
 ## Without HTTP
 
@@ -526,7 +528,10 @@ requirements the package touches, with the tests behind them:
 | PSR | PSR-7 2.0, PSR-15 1.0, PSR-17 1.1, PSR-20 1.0 |
 
 Releases follow Semantic Versioning: the `@api` types keep their signatures
-within a major version; `@internal` ones may change.
+within a major version; `@internal` ones may change. The table that
+`PdoStore::createTable()` describes is covered too, with its columns and their
+types, because applications create it in their own migrations. Message texts,
+performance and the format of a value stored in Redis are not covered.
 
 ## Development
 

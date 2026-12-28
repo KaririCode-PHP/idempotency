@@ -18,6 +18,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The README opens with what the library is for, its use cases and its feature
   families (Specification 4.11.0 §17.2, E-101).
+- `Contract\IdempotencyStore` and the README say that a store must keep the
+  parameter names of the interface, because the library calls it with named
+  arguments.
+- The README says what the version number covers: the table of `PdoStore`, but
+  not message texts, performance or the format of a value stored in Redis.
 
 ## [1.1.1] — 2026-12-23
 
