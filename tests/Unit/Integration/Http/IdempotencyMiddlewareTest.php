@@ -227,6 +227,76 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame(422, $middleware->process($change($this->post('{}')), $handler)->getStatusCode());
     }
 
+    /** @return iterable<string, array{array<string, mixed>, array<string, int>}> */
+    public static function otherForms(): iterable
+    {
+        yield 'another amount' => [['amount' => '9999', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7]];
+        yield 'another nested field' => [['amount' => '10', 'to' => ['name' => 'bob']], ['receipt.pdf' => 7]];
+        yield 'a field left out' => [['amount' => '10'], ['receipt.pdf' => 7]];
+        yield 'a file of another name' => [['amount' => '10', 'to' => ['name' => 'ana']], ['invoice.pdf' => 7]];
+        yield 'a file of another size' => [['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 8]];
+        yield 'one more file' => [['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7, 'invoice.pdf' => 7]];
+    }
+
+    /**
+     * PHP parses a multipart form of a POST itself and leaves its body empty.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, int>   $files
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('otherForms')]
+    public function aKeyReusedWithAnotherMultipartFormIsRefusedWith422(array $fields, array $files): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $middleware->process($this->form(['amount' => '10', 'to' => ['name' => 'ana']], ['receipt.pdf' => 7]), $handler);
+
+        self::assertSame(422, $middleware->process($this->form($fields, $files), $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
+    #[Test]
+    public function aMultipartFormSentAgainWithANewBoundaryGetsTheFirstResponse(): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $middleware->process($this->form(['amount' => '10'], ['receipt.pdf' => 7]), $handler);
+
+        $again = $this->form(['amount' => '10'], ['receipt.pdf' => 7])->withHeader('Content-Type', 'Multipart/Form-Data ; boundary=another');
+
+        self::assertSame(201, $middleware->process($again, $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
+    /** @return iterable<string, array{Closure(ServerRequestInterface): ServerRequestInterface}> */
+    public static function formsComparedByTheirContentType(): iterable
+    {
+        yield 'its body is there' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withBody((new HttpFactory())->createStream('--one--'))];
+        yield 'nothing was parsed' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody(null)];
+        yield 'its fields are in an object' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody((object) ['amount' => '10'])];
+        yield 'it is another multipart type' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withHeader('Content-Type', 'multipart/form-data-x; boundary=one')];
+    }
+
+    /** @param Closure(ServerRequestInterface): ServerRequestInterface $as */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('formsComparedByTheirContentType')]
+    public function aFormWhoseFieldsAreNotReadIsComparedByItsWholeContentType(Closure $as): void
+    {
+        $handler = $this->handler();
+        $middleware = $this->middleware();
+        $first = $as($this->form(['amount' => '10']));
+        $middleware->process($first, $handler);
+
+        $other = $first->withHeader('Content-Type', str_replace('=one', '=another', $first->getHeaderLine('Content-Type')));
+
+        self::assertSame(422, $middleware->process($other, $handler)->getStatusCode());
+        self::assertSame(201, $middleware->process($first, $handler)->getStatusCode());
+        self::assertSame(1, $handler->calls);
+    }
+
     #[Test]
     public function anApplicationMayFingerprintRequestsItsOwnWay(): void
     {
@@ -560,6 +630,26 @@ final class IdempotencyMiddlewareTest extends TestCase
     private function handler(?Closure $answer = null): CountingHandler
     {
         return new CountingHandler($answer ?? fn(): ResponseInterface => $this->factory->createResponse(201));
+    }
+
+    /**
+     * A multipart form as a web server gives it to PHP: fields and files, and no body.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, int>   $files  the size of each file, by its name
+     */
+    private function form(array $fields, array $files = []): ServerRequestInterface
+    {
+        $uploaded = [];
+
+        foreach ($files as $name => $size) {
+            $uploaded[] = $this->factory->createUploadedFile(stream: $this->factory->createStream(str_repeat('x', $size)), clientFilename: $name, clientMediaType: 'application/pdf');
+        }
+
+        return $this->post('')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=one')
+            ->withParsedBody($fields)
+            ->withUploadedFiles($uploaded === [] ? [] : ['documents' => $uploaded]);
     }
 
     private function post(string $body, string $key = self::KEY): ServerRequestInterface

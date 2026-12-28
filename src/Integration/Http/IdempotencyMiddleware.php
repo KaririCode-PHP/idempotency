@@ -18,6 +18,7 @@ use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Http\Message\UploadedFileInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Throwable;
@@ -43,7 +44,9 @@ use Throwable;
  * authenticated principal or the tenant, so a client never receives a
  * response kept for someone else. The fingerprint is a SHA-256 of the
  * method, the path, the query, the Content-Type and the body, unless the
- * application gives its own. A response below 500 is kept, except 408,
+ * application gives its own. PHP leaves the body of a multipart form empty when
+ * it parses it, so such a form counts by its fields and by the name, the type
+ * and the size of each file, not by what the files hold. A response below 500 is kept, except 408,
  * 409, 425 and 429, which ask the client to try again; any other response,
  * and an exception of the handler, gives the key back, so a retry runs the
  * request again. Given a transaction, the middleware runs the whole exchange
@@ -114,6 +117,9 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
 
     /** A page of documentation: an absolute http(s) URI without whitespace, quotes or angle brackets. */
     private const string DOCUMENTATION = '/\Ahttps?:\/\/[^\s"<>]+\z/';
+
+    /** The media type of a multipart form (RFC 7578), whatever its parameters. */
+    private const string FORM = 'multipart/form-data';
 
     /** The statuses of the problems, with the titles RFC 9110 gives them (RFC 9457 §4.2.1). */
     private const array TITLES = [400 => 'Bad Request', 409 => 'Conflict', 422 => 'Unprocessable Content'];
@@ -294,8 +300,42 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
         }
 
         $uri = $request->getUri();
+        $form = $content === '' ? self::form($request) : '';
+        [$type, $sent] = $form === '' ? [$request->getHeaderLine('Content-Type'), $content] : [self::FORM, $form];
 
-        return hash('sha256', implode("\n", [$request->getMethod(), $uri->getPath(), $uri->getQuery(), $request->getHeaderLine('Content-Type'), $content]));
+        return hash('sha256', implode("\n", [$request->getMethod(), $uri->getPath(), $uri->getQuery(), $type, $sent]));
+    }
+
+    /**
+     * The fields and the files of a multipart form whose body PHP consumed, as
+     * one text, or '' for another request. The boundary stays out: a client
+     * that sends the form again makes a new one.
+     */
+    private static function form(ServerRequestInterface $request): string
+    {
+        $type = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
+        $fields = $request->getParsedBody();
+
+        return $type === self::FORM && !is_object($fields)
+            ? http_build_query(data: ['fields' => $fields, 'files' => self::described($request->getUploadedFiles())], arg_separator: '&')
+            : '';
+    }
+
+    /**
+     * What a form says of each of its files. Their contents are not read: a
+     * stream that does not rewind would reach the handler empty.
+     *
+     * @param array<array-key, mixed> $files
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function described(array $files): array
+    {
+        return array_map(static fn(mixed $file): mixed => match (true) {
+            is_array($file) => self::described($file),
+            $file instanceof UploadedFileInterface => [$file->getClientFilename(), $file->getClientMediaType(), $file->getSize(), $file->getError()],
+            default => null,
+        }, $files);
     }
 
     /** What a key of the format is, for the client that sent another. */

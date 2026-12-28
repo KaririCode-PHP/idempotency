@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A key reused with another `multipart/form-data` form got the response of the
+  first form, and the second one did not run. PHP leaves the body of such a POST
+  empty, so the default fingerprint did not see the difference. It now covers the
+  fields and the name, type and size of each file, and answers 422. A true retry
+  gets its response also when the client made a new boundary; before, that was
+  422. A multipart request kept by an earlier version, and repeated after the
+  update, is 422: it does not run again.
+
 ### Changed
 
 - Adopt signed, attested DevKit 1.14.0 and its first-party cognitive

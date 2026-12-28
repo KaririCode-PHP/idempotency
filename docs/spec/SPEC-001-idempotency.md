@@ -143,8 +143,12 @@ whose state is what it is for (ADR-002); nothing holds static state
   (IdempotencyMiddlewareTest).
 - The default fingerprint MUST be the SHA-256 of the method, the path, the
   query, the Content-Type and the body, joined by line feeds; a closure of
-  the request and its body MAY replace it. The scope is a closure of the
-  request (IdempotencyMiddlewareTest).
+  the request and its body MAY replace it. When the body of a
+  `multipart/form-data` request is empty, as PHP leaves it, and its fields or
+  files were parsed, the media type without parameters MUST take the place of
+  the Content-Type, and the fields with the name, type, size and error of each
+  file that of the body. The scope is a closure of the request
+  (IdempotencyMiddlewareTest).
 - A response below 500 MUST be kept, but 408, 409, 425 and 429; any other
   response and an exception of the handler MUST release the key. A failure
   of the store while the key is released MUST be chained to the handler's

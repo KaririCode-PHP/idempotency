@@ -239,8 +239,11 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
   another. Run the middleware after authentication.
 - **The fingerprint** is, by default, a SHA-256 of the method, the path, the
   query, the Content-Type and the body, so a key reused for another
-  operation is 422 too. `fingerprint:` takes a closure of the request and
-  its body to fingerprint only part of it, as the draft allows.
+  operation is 422 too. PHP parses a `multipart/form-data` POST itself and
+  leaves its body empty: there the fields and the name, type and size of each
+  file count in its place, without the boundary. `fingerprint:` takes a closure
+  of the request and its body to fingerprint only part of it, as the draft
+  allows.
 - **Methods**: `methods: ['POST', 'PATCH', 'DELETE']` guards more.
 - **Times**: `new Idempotency($store, ttlSeconds: 86400, lockSeconds: 60)`;
   a completed key lives for its time to live, and a key in flight stays
@@ -413,6 +416,12 @@ echo $consume('0b2e9a4c-6f5e-4a8f-9d61-2c1f0e7b3a55', 'order 7'), "\n";   // inv
   so can one repeated after the time to live. `PdoStore` does neither
   ([ADR-002](docs/adr/ADR-002-atomic-claims-tokens-and-stores.md),
   [ADR-006](docs/adr/ADR-006-a-store-in-the-transaction-of-the-effect.md)).
+- The default fingerprint does not read the files of a `multipart/form-data`
+  request that PHP parsed: another file with the same name, type and size looks
+  like the same request. Where that matters, give a `fingerprint:` closure that
+  hashes them. When the body still holds the form, as for a PATCH, a retry with a
+  new boundary is another request, 422
+  ([SPEC-001 §5](docs/spec/SPEC-001-idempotency.md#5-the-http-edge)).
 - `RedisStore` knows only what Redis still holds: a key that Redis evicts, or loses
   in a restart or a failover, lets the same request run again. Where that must not
   happen, use `PdoStore`
