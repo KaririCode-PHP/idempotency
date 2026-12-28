@@ -1,6 +1,6 @@
 # KaririCode\Idempotency — Documentation
 
-Where each decision about `kariricode/idempotency` 1.1.1 is written down, and how to verify it. The package follows KaririCode Specification 4.11.0 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
+Where each decision about `kariricode/idempotency` 1.1.2 is written down, and how to verify it. The package follows KaririCode Specification 4.11.0 and ARFA 1.3 level 1, and draft-ietf-httpapi-idempotency-key-header-09.
 
 ## Architecture
 
