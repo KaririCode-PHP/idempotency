@@ -7,6 +7,7 @@ namespace KaririCode\Idempotency\Tests\Unit\Integration\Http;
 use KaririCode\Idempotency\Integration\Http\KeyField;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -65,6 +66,7 @@ final class KeyFieldTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notStrings')]
     public function anythingElseIsNoKey(string $field): void
     {

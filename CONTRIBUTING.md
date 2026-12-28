@@ -6,7 +6,8 @@
 composer install     # from composer.lock: runtime contracts and KaririCode HTTP for the tests
 kcode init           # install the toolchain pinned in devkit.php into .kcode/
 composer check       # cs-check, phpstan (max), psalm (1), complexity, perf-audit, the suites, mutation
-composer security    # audit of the runtime and the toolchain, secret scan
+composer security    # audit of the runtime and the toolchain, secret scan, fail-closed suite
+kcode test --group=fail-closed   # that suite alone: the tests where a fault or hostile input must end in a refusal (§24.2)
 composer sbom        # CycloneDX 1.5 SBOM
 kcode assure --profile=fast   # while working: style, analysis, complexity, loop audit
 ```

@@ -18,6 +18,7 @@ use KaririCode\Idempotency\ValueObject\KeyFormat;
 use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -97,6 +98,7 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function onlyThePendingEntryOfTheSameTokenIsCompletedOrReleased(): void
     {
         $store = new RedisStore($this->redis, $this->prefix);
@@ -164,6 +166,7 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('repliesOfNoScript')]
     public function aReplyNoScriptReturnsMakesTheStoreUnavailable(string $step, mixed $reply): void
     {
@@ -196,6 +199,7 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aKeyHoldingSomethingElseIsCorrupt(): void
     {
         $this->redis->set($this->prefix . 'k', 'garbage');
@@ -205,6 +209,7 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aCommandRedisRefusesMakesTheStoreUnavailable(): void
     {
         $this->redis->hSet($this->prefix . 'k', 'field', 'value');
@@ -219,6 +224,7 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aConnectionThatFailsMakesTheStoreUnavailable(): void
     {
         $refused = new Redis();

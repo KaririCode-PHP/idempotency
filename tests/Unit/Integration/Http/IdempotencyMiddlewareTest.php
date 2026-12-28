@@ -9,6 +9,8 @@ use KaririCode\Http\Core\Factory\HttpFactory;
 use KaririCode\Idempotency\Contract\IdempotencyStore;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\InMemoryStore;
+use KaririCode\Idempotency\Exception\CorruptRecordException;
+use KaririCode\Idempotency\Exception\IdempotencyException;
 use KaririCode\Idempotency\Exception\InvalidSettingException;
 use KaririCode\Idempotency\Exception\StoreUnavailableException;
 use KaririCode\Idempotency\Integration\Http\IdempotencyMiddleware;
@@ -23,6 +25,7 @@ use LogicException;
 use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +44,7 @@ use RuntimeException;
 #[UsesClass(IdempotencyKey::class)]
 #[UsesClass(KeyFormat::class)]
 #[UsesClass(StoreUnavailableException::class)]
+#[UsesClass(CorruptRecordException::class)]
 final class IdempotencyMiddlewareTest extends TestCase
 {
     private const string KEY = '"create-order-for-ana-in-recife"';
@@ -87,6 +91,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRequestWithoutTheFieldIsRefusedWhenTheFieldIsRequired(): void
     {
         $handler = $this->handler();
@@ -120,6 +125,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('malformedFields')]
     public function aFieldOutOfTheFormatIsRefused(string $field): void
     {
@@ -131,6 +137,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aFieldGivenTwiceIsRefused(): void
     {
         $handler = $this->handler();
@@ -152,6 +159,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aKeyReusedWithAnotherRequestIsRefusedWith422(): void
     {
         $handler = $this->handler();
@@ -166,6 +174,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aTransactionThatDoesNotHoldTheKeysIsRefused(): void
     {
         $this->expectExceptionObject(InvalidSettingException::transactionWithoutStore());
@@ -182,6 +191,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** @param Closure(Entry): Entry $held */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('requestsThatNeverRunAgain')]
     public function aRequestThatMustNotRunAgainIsRefusedWith409(Closure $held, string $detail): void
     {
@@ -206,6 +216,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** @param Closure(ServerRequestInterface): ServerRequestInterface $change */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('otherRequests')]
     public function theFingerprintCoversTheMethodThePathTheQueryAndTheContentType(Closure $change): void
     {
@@ -229,6 +240,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aRequestStillInFlightIsRefusedWith409(): void
     {
         $middleware = $this->middleware();
@@ -257,6 +269,51 @@ final class IdempotencyMiddlewareTest extends TestCase
         $middleware->process($this->post('{}')->withHeader('X-Client', 'ana'), $handler);
 
         self::assertSame(2, $handler->calls);
+    }
+
+    /** @return iterable<string, array{Closure(Entry): Entry, class-string<IdempotencyException>}> */
+    public static function storesThatCannotAnswer(): iterable
+    {
+        yield 'it is unreachable' => [static fn(Entry $pending): never => throw StoreUnavailableException::unreachable(new RuntimeException('connection refused')), StoreUnavailableException::class];
+        yield 'its entry does not read' => [static fn(Entry $pending): never => throw CorruptRecordException::notAnEntry(), CorruptRecordException::class];
+        yield 'the response it kept does not read' => [static fn(Entry $pending): Entry => $pending->completedWith('garbage'), CorruptRecordException::class];
+    }
+
+    /**
+     * @param Closure(Entry): Entry              $claim
+     * @param class-string<IdempotencyException> $failure
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('storesThatCannotAnswer')]
+    public function aRequestDoesNotRunWhenTheStoreCannotAnswer(Closure $claim, string $failure): void
+    {
+        $store = self::createStub(IdempotencyStore::class);
+        $store->method('claim')->willReturnCallback(static fn(string $key, Entry $pending): Entry => $claim($pending));
+        $handler = $this->handler();
+
+        try {
+            $this->middleware(idempotency: new Idempotency($store))->process($this->post('{}'), $handler);
+            self::fail('a request without its key was answered');
+        } catch (IdempotencyException $refused) {
+            self::assertSame($failure, $refused::class);
+        }
+
+        self::assertSame(0, $handler->calls);
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
+    public function aClientThatRepeatsTheKeyAndTheRequestOfAnotherDoesNotGetItsResponse(): void
+    {
+        $handler = $this->handler(fn(ServerRequestInterface $request): ResponseInterface => $this->factory->createResponse(201)
+            ->withBody($this->factory->createStream('order of ' . $request->getHeaderLine('X-Client'))));
+        $middleware = $this->middleware(scope: static fn(ServerRequestInterface $request): string => $request->getHeaderLine('X-Client'));
+
+        $middleware->process($this->post('{}')->withHeader('X-Client', 'ana'), $handler);
+        $stolen = $middleware->process($this->post('{}')->withHeader('X-Client', 'bia'), $handler);
+
+        self::assertSame('order of bia', (string) $stolen->getBody());
     }
 
     /** @return iterable<string, array{int, int}> */

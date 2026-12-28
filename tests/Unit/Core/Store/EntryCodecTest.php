@@ -10,6 +10,7 @@ use KaririCode\Idempotency\Exception\IdempotencyCode;
 use KaririCode\Idempotency\ValueObject\Entry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -63,6 +64,7 @@ final class EntryCodecTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notEntries')]
     public function textThatIsNoEntryIsCorrupt(string $record): void
     {
@@ -83,6 +85,7 @@ final class EntryCodecTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('notJson')]
     public function aRecordTheParserRefusesKeepsItsFailure(string $record): void
     {

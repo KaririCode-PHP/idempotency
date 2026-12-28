@@ -11,6 +11,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Adopt signed, attested DevKit 1.14.0 and its first-party cognitive
   complexity check (E-099), retaining the ceiling of 15 and all other
   locked tool packages. CI verifies signed release provenance.
+- `composer security` also runs the fail-closed suite, the tests where a fault or
+  hostile input must end in a refusal: `kcode test --group=fail-closed`.
 
 ### Documentation
 

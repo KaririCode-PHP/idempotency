@@ -43,7 +43,7 @@ these things:
 | One client receiving another's kept response, by guessing or reusing its key | keys live in a scope the application gives (the principal or the tenant), the default format asks for 16 characters or more, and the store sees a SHA-256 of the scope and the key (draft §5) |
 | A key reused for another request, to get a response kept for something else | the fingerprint covers the method, the path, the query, the Content-Type and the body; another fingerprint is 422 |
 | A key that breaks the store or its scripts: injection, control characters, a huge value | a key is checked against the published format before it is used: 1 to 255 unreserved characters, or a UUID; the field is parsed by RFC 9651 |
-| A store that cannot answer letting requests run unguarded | the request is not run: 5540 or 5541, idempotency fails closed |
+| A store that cannot answer letting requests run unguarded | the request is not run: 5540 or 5541, idempotency fails closed (`IdempotencyMiddlewareTest`) |
 | Session state replayed to someone else | `Set-Cookie` is never kept; neither are `Date` and the hop-by-hop fields |
 | Input in logs through an exception | messages name the rule and never repeat a key, a record or what Redis said (E-047) |
 
@@ -73,6 +73,11 @@ V14 and V15.
 | V14.2.2 sensitive data is not kept in caches, or is purged after use | 2 | a kept response lives for the time to live of its key, 1 second to 30 days, and `Set-Cookie` is never kept | choose the time to live; keep secrets out of responses a retry may get | `IdempotencyTest`, `ResponseRecordTest` |
 | V15.4.2 checks of a resource's state and the actions on it are one atomic operation | 3 | claim, complete and release are each one Lua script over one key | use a shared store with several workers or nodes | `RedisStoreTest`, `InMemoryStoreTest` |
 
+## Fail-closed suite
+
+`kcode test --group=fail-closed` runs the tests that inject a fault or hostile
+input and assert the refusal; `composer security` ends with it.
+
 ## Supply chain
 
 - Runtime dependencies: `kariricode/exception`, which needs
@@ -81,7 +86,7 @@ V14 and V15.
   `psr/http-server-middleware`.
 - `composer.lock` is committed. `composer security` validates the manifest,
   audits the runtime lock and the toolchain lock (`.kcode/composer.lock`)
-  for advisories, and scans the tree for secrets.
+  for advisories, scans the tree for secrets, and runs the fail-closed suite.
 - `composer sbom` writes a CycloneDX document; CI keeps it as a build
   artifact.
 - CI installs kcode with a verified checksum, pins every action by its full

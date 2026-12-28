@@ -29,6 +29,7 @@ use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -120,6 +121,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** The handler goes on after its transaction is over, as one that takes a deadlock for a passing failure. */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('transactionsThatEndUnderTheHandler')]
     public function whatIsWrittenAfterTheTransactionEndedIsNotWrittenTwice(string $driver, int $status, int $books): void
     {
@@ -162,6 +164,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aCommitThatFailsIsNotAnsweredAsASuccess(string $driver): void
     {
@@ -192,6 +195,7 @@ final class IdempotencyMiddlewareTest extends TestCase
      * @param class-string<PDO> $connection
      */
     #[Test]
+    #[Group('fail-closed')]
     #[TestWith([LostConnection::class])]
     #[TestWith([SilentConnection::class])]
     public function anAnswerThatIsNotKeptDoesNotLeaveWhenItsTransactionDidNotRollBack(string $connection): void
@@ -214,6 +218,7 @@ final class IdempotencyMiddlewareTest extends TestCase
 
     /** Over the transaction of the store, and over one that knows nothing of keys. */
     #[Test]
+    #[Group('fail-closed')]
     #[DataProvider('databases')]
     public function aHandlerThatEndsTheTransactionOfItsKeyIsNotAnsweredAsASuccess(string $driver): void
     {
@@ -255,6 +260,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aTransactionThatDoesNotRunTheRequestIsRefused(): void
     {
         $pdo = $this->database('sqlite');
@@ -282,6 +288,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function aStoreInATransactionAndAMiddlewareWithoutOneAreRefusedTogether(): void
     {
         $factory = new HttpFactory();
