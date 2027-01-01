@@ -35,6 +35,7 @@ response but the three answers of §5.
 | `Core\Store\InMemoryStore`, `RedisStore` | `@api` | the keys of one process; the keys of every node, in Redis |
 | `Core\Store\PdoStore` | `@api` | the keys in the database and the transaction of the effect |
 | `Core\Store\EntryCodec` | `@internal` | an entry as the text Redis keeps, or of the columns of a table |
+| `Core\Store\GuardedTransaction` | `@internal` | the transaction of a work of `PdoStore`, and what holds back the writes after its end |
 | `Core\SystemClock` | `@internal` | the time of the machine, for the stores |
 | `ValueObject\KeyFormat`, `IdempotencyKey` | `@api` | the format an API publishes; a key checked against it |
 | `ValueObject\Entry`, `Claim` | `@api` | what a key holds; what begin() found |
@@ -103,10 +104,14 @@ whose state is what it is for (ADR-002); nothing holds static state
 - `transactional()` MUST NOT commit when its work no longer holds a key that it
   claimed. When the transaction ends while the work runs, what the work writes
   after that MUST NOT be left for a second run: on MySQL and MariaDB it MUST be
-  rolled back, and on the others the keys MUST stay without a result, but for one
-  that another request took before the work returned (§6), and the
-  call fail with 5521. A transaction that was open before MUST be left as it is
+  rolled back; on PostgreSQL it MUST fail; on SQLite no other connection MUST get
+  the key before the work returns; and on the last two the keys MUST stay without
+  a result and the call fail with 5521. §6 says for which connections this does
+  not hold. The settings of the connection MUST be as they were when the call
+  ends, and a transaction that was open before MUST be left as it is
   (PdoStoreTest, IdempotencyMiddlewareTest).
+- A session that the server ended holds no transaction: `release()` MUST fail
+  there with 5540, and not with 5521 (PdoStoreTest).
 - `PdoStore` MUST NOT make a used key new because of time: a completed entry
   MUST come back without its result once the time to live ends, and a pending
   one that was committed MUST come back interrupted once its lock ends,
@@ -145,11 +150,12 @@ whose state is what it is for (ADR-002); nothing holds static state
 - The default fingerprint MUST be the SHA-256 of the method, the path, the
   query, the Content-Type and the body, joined by line feeds; a closure of
   the request and its body MAY replace it. When the body of a
-  `multipart/form-data` request is empty, as PHP leaves it, its parsed body is
-  not an object, and its fields or files were parsed, the media type without
-  parameters MUST take the place of
+  `multipart/form-data` request is empty, as PHP leaves it, and its fields or
+  files were parsed, the media type without parameters MUST take the place of
   the Content-Type, and the fields with the name, type, size and error of each
-  file that of the body. The scope is a closure of the request
+  file that of the body. Such a form whose parsed body is an object, which PSR-7
+  does not allow, MUST be refused with 5570, because its fields cannot be
+  compared. The scope is a closure of the request
   (IdempotencyMiddlewareTest).
 - A response below 500 MUST be kept, but 408, 409, 425 and 429; any other
   response and an exception of the handler MUST release the key. A failure
@@ -192,9 +198,12 @@ whose state is what it is for (ADR-002); nothing holds static state
 - **A result that was not kept.** In `RedisStore` and `InMemoryStore` a request
   that ran, and whose result the store did not take, runs again when it is
   repeated after its lock.
-- **A transaction that ends under its work.** Outside MySQL and MariaDB the key
-  is free from that moment until the work returns. A request that takes it then
-  runs too, and what both wrote may stay.
+- **A transaction that ends under its work.** The key is free from that moment
+  until the work returns, and a request that takes it then runs too. What both
+  wrote may stay in three cases: on a persistent connection to PostgreSQL or
+  SQLite; on PostgreSQL behind a pooler; and on SQLite in WAL mode, when the other
+  request ended and closed its connection before the work wrote again. A work that
+  begins a transaction of its own and says that it may write is not held either.
 - **The memory store** keeps the keys of one process: workers or nodes that
   do not share it run a retry again.
 - **The field.** A key holds only the characters of its format, so a String

@@ -270,12 +270,33 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame(1, $handler->calls);
     }
 
+    /** PSR-7 gives the fields of a form as an array. What an object holds cannot be compared. */
+    #[Test]
+    #[Group('fail-closed')]
+    public function aFormThatWasParsedIntoAnObjectNeedsAFingerprintOfItsOwn(): void
+    {
+        $handler = $this->handler();
+        $form = $this->form(['amount' => '10'], ['receipt.pdf' => 7])->withParsedBody((object) ['amount' => '10']);
+        $own = $this->middleware(fingerprint: static fn(ServerRequestInterface $request): string => serialize($request->getParsedBody()));
+
+        self::assertSame(201, $own->process($form, $handler)->getStatusCode());
+        self::assertSame(422, $own->process($form->withParsedBody((object) ['amount' => '9999']), $handler)->getStatusCode());
+
+        try {
+            $this->middleware()->process($form, $handler);
+            self::fail('another form would get its response');
+        } catch (InvalidSettingException $refused) {
+            self::assertSame(InvalidSettingException::formNotReadable()->getMessage(), $refused->getMessage());
+        }
+
+        self::assertSame(1, $handler->calls);
+    }
+
     /** @return iterable<string, array{Closure(ServerRequestInterface): ServerRequestInterface}> */
     public static function formsComparedByTheirContentType(): iterable
     {
         yield 'its body is there' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withBody((new HttpFactory())->createStream('--one--'))];
         yield 'nothing was parsed' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody(null)];
-        yield 'its fields are in an object' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withParsedBody((object) ['amount' => '10'])];
         yield 'it is another multipart type' => [static fn(ServerRequestInterface $form): ServerRequestInterface => $form->withHeader('Content-Type', 'multipart/form-data-x; boundary=one')];
     }
 

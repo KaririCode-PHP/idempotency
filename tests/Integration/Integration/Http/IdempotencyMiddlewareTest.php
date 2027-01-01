@@ -109,13 +109,13 @@ final class IdempotencyMiddlewareTest extends TestCase
         self::assertSame([0, 0, false], [$this->books($pdo), $this->rows($pdo), $pdo->inTransaction()]);
     }
 
-    /** @return iterable<string, array{string, int, int}> the database, the first answer, and how many books there are after it */
+    /** @return iterable<string, array{string, int, int, int}> the database, the first answer, how many books there are after it, and the second answer */
     public static function transactionsThatEndUnderTheHandler(): iterable
     {
         foreach ([201, 409] as $status) {
-            yield "{$status} on SQLite" => ['sqlite', $status, 1];
-            yield "{$status} on PostgreSQL" => ['pgsql', $status, 1];
-            yield "{$status} on MySQL or MariaDB" => ['mysql', $status, 0];
+            yield "{$status} on SQLite" => ['sqlite', $status, 1, 409];
+            yield "{$status} on PostgreSQL" => ['pgsql', $status, 0, 409];
+            yield "{$status} on MySQL or MariaDB" => ['mysql', $status, 0, 201];
         }
     }
 
@@ -123,7 +123,7 @@ final class IdempotencyMiddlewareTest extends TestCase
     #[Test]
     #[Group('fail-closed')]
     #[DataProvider('transactionsThatEndUnderTheHandler')]
-    public function whatIsWrittenAfterTheTransactionEndedIsNotWrittenTwice(string $driver, int $status, int $books): void
+    public function whatIsWrittenAfterTheTransactionEndedIsNotWrittenTwice(string $driver, int $status, int $books, int $second): void
     {
         $pdo = $this->database($driver);
         $store = new PdoStore($pdo, $this->table);
@@ -143,8 +143,8 @@ final class IdempotencyMiddlewareTest extends TestCase
 
         $again = $middleware->process($this->post(), $handler);
 
-        self::assertSame($books === 0 ? 201 : 409, $again->getStatusCode());
-        self::assertSame([1, 1], [$this->books($pdo), $this->rows($pdo)]);
+        self::assertSame($second, $again->getStatusCode());
+        self::assertSame([$second === 201 ? 1 : $books, 1], [$this->books($pdo), $this->rows($pdo)]);
     }
 
     #[Test]
@@ -253,6 +253,8 @@ final class IdempotencyMiddlewareTest extends TestCase
                 self::fail('the book could commit without its key');
             } catch (TransactionBoundaryException $refused) {
                 self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+            } catch (PDOException $refused) {
+                self::assertSame('25006', $refused->getCode(), 'PostgreSQL took no book after the end of the transaction');
             }
 
             self::assertSame([0, 0], [$this->books($pdo), $this->rows($pdo)]);

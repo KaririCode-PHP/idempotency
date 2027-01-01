@@ -242,8 +242,8 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
   query, the Content-Type and the body, so a key reused for another
   operation is 422 too. PHP parses a `multipart/form-data` POST itself and
   leaves its body empty: there the fields and the name, type and size of each
-  file count in its place, without the boundary, unless something before the
-  middleware parsed the form into an object. `fingerprint:` takes a closure
+  file count in its place, without the boundary. A form that something before the
+  middleware parsed into an object is refused. `fingerprint:` takes a closure
   of the request and its body to fingerprint only part of it, as the draft
   allows.
 - **Methods**: `methods: ['POST', 'PATCH', 'DELETE']` guards more.
@@ -319,9 +319,11 @@ again. `eraseExpiredResults()` erases the results whose time ended.
 
 A database can end the transaction under the work: MySQL and MariaDB roll all of
 it back on a deadlock. A work that takes that for a passing failure and goes on
-does not run twice. There what it still writes is rolled back too, and on the
-other databases its key stays, `Interrupted`, unless another request took the key
-between the end of the transaction and the end of the work. This is what
+does not run twice. There what it still writes is rolled back too. PostgreSQL
+refuses it, and SQLite lets no other connection take the key before the work
+returns; on both the key stays, `Interrupted`. Persistent connections, a pooler
+and the WAL mode of SQLite have
+[limits](docs/spec/SPEC-001-idempotency.md#6-known-limits). This is what
 `transactional()` of the store does. The one of kariricode/orm 8.2 does not, so on
 MySQL and MariaDB use the one of the store.
 
@@ -455,7 +457,7 @@ with their reasons.
 | Path | Files | Role |
 |---|---|---|
 | `src/Core` | 2 | `Idempotency`, and the `SystemClock` of the stores (`@internal`) |
-| `src/Core/Store` | 4 | `InMemoryStore`, `RedisStore`, `PdoStore`, and the `EntryCodec` they read entries with (`@internal`) |
+| `src/Core/Store` | 5 | `InMemoryStore`, `RedisStore`, `PdoStore`, and the `EntryCodec` they read entries with and the `GuardedTransaction` of a work (`@internal`) |
 | `src/Contract` | 2 | `IdempotencyStore`, the port of the keys, and `TransactionalStore`, of those whose keys commit with the effect |
 | `src/ValueObject` | 4 | `KeyFormat`, `IdempotencyKey`, `Entry`, `Claim` |
 | `src/Enum` | 1 | `Outcome` |
@@ -504,7 +506,7 @@ throws.
 | IDEM_5521 | `TransactionBoundaryException` | Configuration | `claimOutside()`, `releaseInside()`, `endedByTheWork()`, `keyLost()`, `responseNotKept()`, `notRun()` |
 | IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `statementFailed($previous)`, `keyVanished()`, `commandRejected()`, `malformedReply()` |
 | IDEM_5541 | `CorruptRecordException` | Runtime | `notAnEntry()`, `notAResponse()` |
-| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()`, `transactionMissing()`, `transactionWithoutStore()`, `storeNotRecoverable()` |
+| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()`, `transactionMissing()`, `transactionWithoutStore()`, `formNotReadable()`, `storeNotRecoverable()` |
 
 ```php
 use KaririCode\Idempotency\Exception\IdempotencyCode;

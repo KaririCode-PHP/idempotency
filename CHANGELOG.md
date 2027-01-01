@@ -6,6 +6,23 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **A `multipart/form-data` request whose body is empty and whose parsed body is an object is refused** with
+  `IDEM_5570`, unless the middleware has a `fingerprint:` of its own. PSR-7 gives those fields as an array.
+  The default fingerprint counted only the Content-Type, so another form with the same key and boundary got
+  the first response.
+
+### Fixed
+
+- `PdoStore::transactional()` holds the connection until the work returned, also on PostgreSQL and SQLite.
+  When the transaction ended under a work that went on, another request could take its key, and what both
+  wrote stayed. PostgreSQL now refuses what comes after the end, and SQLite lets no other connection take
+  the key before the work returns. SPEC-001 §6 says for which connections this does not hold: persistent
+  ones, PostgreSQL behind a pooler, and one case of the WAL mode of SQLite.
+- `PdoStore::release()` fails with `IDEM_5540` and the cause when PostgreSQL has ended the session. It threw
+  `IDEM_5521` and asked to roll back a transaction that was not there.
+
 ## [1.2.0] — 2026-12-28
 
 ### Changed
