@@ -108,6 +108,11 @@ final class InvalidSettingException extends ConfigurationException implements Id
         return new self('A transaction rolls back no key of a store outside its database: give the middleware a store such as PdoStore, or no transaction.');
     }
 
+    public static function formNotReadable(): self
+    {
+        return new self('The fields of a multipart form that was parsed into an object cannot be told: give the middleware a fingerprint of its own.');
+    }
+
     public static function storeNotRecoverable(): self
     {
         return new self('recover() needs a store that keeps a request that was cut off, such as PdoStore; this one gives its key back.');

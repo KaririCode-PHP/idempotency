@@ -309,16 +309,21 @@ final readonly class IdempotencyMiddleware implements MiddlewareInterface
     /**
      * The fields and the files of a multipart form whose body PHP consumed, as
      * one text, or '' for another request. The boundary stays out: a client
-     * that sends the form again makes a new one.
+     * that sends the form again makes a new one. What an object holds cannot be
+     * told, and another form must not get the response of this one.
+     *
+     * @throws IdempotencyException 5570 for a form that something parsed into an object
      */
     private static function form(ServerRequestInterface $request): string
     {
         $type = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
         $fields = $request->getParsedBody();
 
-        return $type === self::FORM && !is_object($fields)
-            ? http_build_query(data: ['fields' => $fields, 'files' => self::described($request->getUploadedFiles())], arg_separator: '&')
-            : '';
+        return match (true) {
+            $type !== self::FORM => '',
+            is_object($fields) => throw InvalidSettingException::formNotReadable(),
+            default => http_build_query(data: ['fields' => $fields, 'files' => self::described($request->getUploadedFiles())], arg_separator: '&'),
+        };
     }
 
     /**

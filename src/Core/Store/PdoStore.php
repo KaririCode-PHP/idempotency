@@ -86,7 +86,12 @@ final class PdoStore implements TransactionalStore
         'mysql' => ['VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin', 'LONGTEXT', ' ENGINE=InnoDB'],
     ];
 
+    /** The state of a transaction that a statement failed in, where PostgreSQL still answers. */
+    private const string GAVE_UP = '25P02';
+
     private readonly string $driver;
+
+    private readonly GuardedTransaction $transaction;
 
     /** @var array<string, Entry>|null what the work of transactional() claimed, while it runs */
     private ?array $claimed = null;
@@ -101,6 +106,7 @@ final class PdoStore implements TransactionalStore
     ) {
         $this->driver = self::driver($pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
         self::types(driver: $this->driver, table: $table);
+        $this->transaction = new GuardedTransaction($pdo, $this->driver);
     }
 
     /**
@@ -125,11 +131,13 @@ final class PdoStore implements TransactionalStore
      *
      * The transaction can end while $work runs. A database rolls it back, and
      * MySQL does so on a deadlock, or the work ends it itself. What $work
-     * writes after that must not stay without its key. On MySQL it is written
-     * in another transaction, because autocommit is off, and is rolled back.
-     * On the others it may be committed already, so the keys stay, without a
-     * result, and that is what fails. There a key is free until $work returns:
-     * a request that takes it before that runs too.
+     * writes after that must not stay beside what another request writes with the
+     * same key. On MySQL it is written in another transaction, because autocommit
+     * is off, and is rolled back. On PostgreSQL it fails, because the session
+     * only reads outside the transaction. On SQLite it may be committed already,
+     * but the connection keeps its lock, so no other one takes the key. There and
+     * on PostgreSQL the keys then stay, without a result, and that is what fails.
+     * GuardedTransaction says which connections are not held like that.
      *
      * @template T
      *
@@ -141,28 +149,16 @@ final class PdoStore implements TransactionalStore
      */
     public function transactional(Closure $work): mixed
     {
-        // Refused when the application has one open, which is then left as it is.
-        self::step($this->pdo->beginTransaction(...));
-        $automatic = $this->driver === 'mysql' && $this->pdo->getAttribute(PDO::ATTR_AUTOCOMMIT);
+        $this->transaction->begin();
 
         try {
-            if ($automatic) {
-                $this->autocommit(false);
-            }
-
+            $this->transaction->guard();
             $result = $this->attempt($work);
-            self::step($this->pdo->commit(...));
+            $this->transaction->commit();
 
             return $result;
         } finally {
-            // A commit leaves no transaction. PHP keeps the failure in flight as the last cause of what this throws.
-            if ($this->pdo->inTransaction()) {
-                self::step($this->pdo->rollBack(...));
-            }
-
-            if ($automatic) {
-                $this->autocommit(true);
-            }
+            $this->transaction->close();
         }
     }
 
@@ -183,7 +179,7 @@ final class PdoStore implements TransactionalStore
             $result = $work();
 
             // Refused here, before the commit, and rolled back.
-            if ($this->pdo->inTransaction() && !$this->holdsWhatItClaimed()) {
+            if ($this->transaction->isOpen() && !$this->holdsWhatItClaimed()) {
                 throw TransactionBoundaryException::keyLost();
             }
 
@@ -191,7 +187,7 @@ final class PdoStore implements TransactionalStore
         } finally {
             $claimed = $this->endOfTheWork();
 
-            if (!$this->pdo->inTransaction()) {
+            if (!$this->transaction->isOpen()) {
                 $this->keepWithoutAResult($claimed);
 
                 throw TransactionBoundaryException::endedByTheWork();
@@ -233,23 +229,13 @@ final class PdoStore implements TransactionalStore
      */
     private function keepWithoutAResult(array $claimed): void
     {
-        self::step($this->pdo->beginTransaction(...));
+        $this->transaction->beginAgain();
 
         foreach ($claimed as $key => $pending) {
             $this->insert(key: $key, pending: $pending, lockSeconds: 0);
         }
 
-        self::step($this->pdo->commit(...));
-    }
-
-    /**
-     * Turning it on commits what is open, so it is only done when nothing is.
-     *
-     * @throws IdempotencyException 5540 for a connection that refuses
-     */
-    private function autocommit(bool $on): void
-    {
-        self::step(fn(): bool => $this->pdo->setAttribute(PDO::ATTR_AUTOCOMMIT, $on));
+        $this->transaction->commit();
     }
 
     /**
@@ -263,7 +249,7 @@ final class PdoStore implements TransactionalStore
     #[Override]
     public function claim(string $key, Entry $pending, int $lockSeconds): ?Entry
     {
-        if (!$this->pdo->inTransaction()) {
+        if (!$this->transaction->isOpen()) {
             throw TransactionBoundaryException::claimOutside();
         }
 
@@ -273,6 +259,7 @@ final class PdoStore implements TransactionalStore
 
         if ($this->claimed !== null) {
             $this->claimed[$key] = $pending;
+            $this->transaction->claimed();
         }
 
         return null;
@@ -314,11 +301,24 @@ final class PdoStore implements TransactionalStore
     #[Override]
     public function release(string $key, Entry $pending): bool
     {
-        if ($this->pdo->inTransaction()) {
+        if ($this->transaction->isOpen() && $this->answers()) {
             throw TransactionBoundaryException::releaseInside();
         }
 
         return $this->run("DELETE FROM {$this->table} WHERE key_hash = ? AND token = ? AND completed_at IS NULL", [$key, $pending->token])->rowCount() === 1;
+    }
+
+    /**
+     * PDO takes a session that the server ended for one in a transaction. There
+     * the statement itself says what failed.
+     */
+    private function answers(): bool
+    {
+        try {
+            return $this->pdo->query('SELECT 1') !== false || $this->pdo->errorCode() === self::GAVE_UP;
+        } catch (PDOException $failure) {
+            return $failure->getCode() === self::GAVE_UP;
+        }
     }
 
     /**
@@ -382,24 +382,6 @@ final class PdoStore implements TransactionalStore
             return $statement->execute() ? $statement : throw StoreUnavailableException::commandRejected();
         } catch (PDOException $failure) {
             throw StoreUnavailableException::statementFailed($failure);
-        }
-    }
-
-    /**
-     * @param Closure(): bool $step one that begins, commits or rolls back a transaction
-     *
-     * @throws IdempotencyException 5540 for a step that failed, on a connection that throws and on one that does not
-     */
-    private static function step(Closure $step): void
-    {
-        try {
-            $done = $step();
-        } catch (PDOException $failure) {
-            throw StoreUnavailableException::statementFailed($failure);
-        }
-
-        if (!$done) {
-            throw StoreUnavailableException::commandRejected();
         }
     }
 

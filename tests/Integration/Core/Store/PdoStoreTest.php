@@ -8,6 +8,7 @@ use Closure;
 use DomainException;
 use KaririCode\Idempotency\Core\Idempotency;
 use KaririCode\Idempotency\Core\Store\EntryCodec;
+use KaririCode\Idempotency\Core\Store\GuardedTransaction;
 use KaririCode\Idempotency\Core\Store\PdoStore;
 use KaririCode\Idempotency\Core\SystemClock;
 use KaririCode\Idempotency\Enum\Outcome;
@@ -19,6 +20,7 @@ use KaririCode\Idempotency\Exception\StoreUnavailableException;
 use KaririCode\Idempotency\Exception\TransactionBoundaryException;
 use KaririCode\Idempotency\Tests\Support\LostConnection;
 use KaririCode\Idempotency\Tests\Support\ManualClock;
+use KaririCode\Idempotency\Tests\Support\PooledConnection;
 use KaririCode\Idempotency\Tests\Support\SilentConnection;
 use KaririCode\Idempotency\Tests\Support\UsesDatabases;
 use KaririCode\Idempotency\ValueObject\Claim;
@@ -42,6 +44,7 @@ use PHPUnit\Framework\TestCase;
  * are skipped; CI gives both.
  */
 #[CoversClass(PdoStore::class)]
+#[CoversClass(GuardedTransaction::class)]
 #[CoversClass(TransactionBoundaryException::class)]
 #[UsesClass(EntryCodec::class)]
 #[UsesClass(SystemClock::class)]
@@ -299,8 +302,9 @@ final class PdoStoreTest extends TestCase
     /**
      * The transaction ends and its work goes on, as when a database rolls back
      * a deadlock and the work takes it for a passing failure. MySQL writes the
-     * rest in another transaction, which is rolled back. The others commit each
-     * statement by itself, so the key stays, without a result.
+     * rest in another transaction, which is rolled back. PostgreSQL refuses it,
+     * and SQLite commits each statement by itself. There the key stays, without a
+     * result.
      */
     #[Test]
     #[Group('fail-closed')]
@@ -332,10 +336,195 @@ final class PdoStoreTest extends TestCase
         }
 
         $other = $this->connect($driver);
-        self::assertSame($driver === 'mysql' ? [0, 0] : [1, 1], [$this->books($other), $this->rows($other)]);
+        $left = ['mysql' => [0, 0], 'pgsql' => [0, 1], 'sqlite' => [1, 1]][$driver] ?? [];
+        self::assertSame($left, [$this->books($other), $this->rows($other)]);
 
         self::assertSame($driver === 'mysql' ? Outcome::Acquired : Outcome::Interrupted, $store->transactional($order)->outcome);
-        self::assertSame([1, 1], [$this->books($other), $this->rows($other)], 'one book, whatever the first one left');
+        self::assertSame([$driver === 'pgsql' ? 0 : 1, 1], [$this->books($other), $this->rows($other)], 'never two books, whatever the first one left');
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function endsOfATransaction(): iterable
+    {
+        yield 'SQLite, a journal' => ['sqlite', 'PRAGMA journal_mode = DELETE'];
+        yield 'SQLite, WAL' => ['sqlite', 'PRAGMA journal_mode = WAL'];
+        yield 'PostgreSQL' => ['pgsql', 'SELECT 1'];
+        yield 'MySQL or MariaDB' => ['mysql', 'SELECT 1'];
+    }
+
+    /** The transaction ends under a work that goes on, and the same request comes before it returns. */
+    #[Test]
+    #[Group('fail-closed')]
+    #[DataProvider('endsOfATransaction')]
+    public function aRequestThatComesBeforeTheWorkReturnsNeverRunsBesideIt(string $driver, string $mode): void
+    {
+        $pdo = $this->database($driver);
+        $pdo->query($mode);
+        $rival = $this->connect($driver);
+
+        foreach ([$pdo, $rival] as $connection) {
+            $connection->exec(self::SHORT_WAIT[$driver]);
+            $this->books($connection);
+        }
+
+        $order = function (PDO $connection, ?Closure $during = null): void {
+            $store = new PdoStore($connection, $this->table);
+            $store->transactional(function () use ($connection, $store, $during): void {
+                $idempotency = new Idempotency($store);
+                $claim = $this->begin($idempotency, 'order 7');
+
+                if ($claim->outcome === Outcome::Acquired) {
+                    $during?->__invoke();
+                    $this->addBook($connection);
+                    $idempotency->complete($claim, 'the book');
+                }
+            });
+        };
+
+        try {
+            $order($pdo, static function () use ($pdo, $rival, $order): void {
+                $pdo->exec('ROLLBACK');
+
+                try {
+                    $order($rival);
+                } catch (StoreUnavailableException) {
+                    // SQLite: the lock is still held, so the request waits and can be sent again.
+                }
+            });
+        } catch (IdempotencyException) {
+            // What failed differs. What may not is how many books there are.
+        }
+
+        try {
+            $order($rival);
+        } catch (StoreUnavailableException $failure) {
+            self::fail('the connection was not left as it was: ' . $failure->getPrevious()?->getMessage());
+        }
+
+        self::assertSame([1, 1], [$this->books($pdo), $this->rows($pdo)], 'one book and its key');
+    }
+
+    /** What holds back the writes after the end does not stay on the connection, whatever the work did. */
+    #[Test]
+    #[DataProvider('endsOfATransaction')]
+    public function theConnectionWritesAndSharesAsItDidBefore(string $driver, string $mode): void
+    {
+        $pdo = $this->database($driver);
+        $pdo->query($mode);
+        $other = $this->connect($driver);
+        $other->exec(self::SHORT_WAIT[$driver]);
+        $store = new PdoStore($pdo, $this->table);
+        $end = ['returns' => static fn(): bool => true, 'throws' => static fn(): never => throw new DomainException('a rule'), 'ends it' => static fn(): int|false => $pdo->exec('ROLLBACK')];
+        $books = 0;
+
+        foreach ($end as $how => $last) {
+            try {
+                $store->transactional(static function () use ($store, $how, $last): void {
+                    new Idempotency($store)->begin(new IdempotencyKey('order-key-0000-000' . strlen($how)), 'order 7', scope: 'tenant a');
+                    $last();
+                });
+            } catch (DomainException|TransactionBoundaryException) {
+                // Each one ends the transaction in its own way.
+            }
+
+            self::assertFalse($pdo->inTransaction(), $how);
+            self::assertFileDoesNotExist($this->file . '-journal', $how);
+            $this->addBook($pdo);
+            $this->addBook($other);
+            self::assertSame($books += 2, $this->books($other), $how);
+        }
+    }
+
+    /** A setting that the application made itself, or that somebody else would find, is not touched. */
+    #[Test]
+    #[TestWith(['pgsql', 'SET default_transaction_read_only = on', 'SHOW default_transaction_read_only', 'on', false])]
+    #[TestWith(['sqlite', 'PRAGMA locking_mode = EXCLUSIVE', 'PRAGMA locking_mode', 'exclusive', false])]
+    #[TestWith(['pgsql', 'SELECT 1', 'SHOW default_transaction_read_only', 'off', true])]
+    #[TestWith(['sqlite', 'SELECT 1', 'PRAGMA locking_mode', 'normal', true])]
+    public function aSettingOfTheApplicationAndAPersistentConnectionStayAsTheyAre(string $driver, string $before, string $asks, string $setting, bool $persistent): void
+    {
+        $this->database($driver);
+        $pdo = new PDO($this->dsn($driver), $this->user($driver), options: [PDO::ATTR_PERSISTENT => $persistent]);
+        $pdo->exec($before);
+        $store = new PdoStore($pdo, $this->table);
+        $during = null;
+
+        try {
+            $store->transactional(function () use ($pdo, $store, $asks, &$during): void {
+                $during = self::column($pdo, $asks);
+                $this->begin(new Idempotency($store), 'order 7');
+                $during = self::column($pdo, $asks);
+            });
+            self::assertSame('sqlite', $setting === 'on' ? 'a session that only reads' : 'sqlite');
+        } catch (StoreUnavailableException) {
+            self::assertSame('on', $setting, 'only the session that reads refuses the claim');
+        }
+
+        self::assertSame([[$setting], [$setting]], [$during, self::column($pdo, $asks)]);
+        $pdo->exec($driver === 'sqlite' ? 'PRAGMA locking_mode = NORMAL; PRAGMA user_version' : 'SET default_transaction_read_only = off');
+    }
+
+    /** Another client of the pooler would get the session that only reads. */
+    #[Test]
+    public function aSessionBehindAPoolerStaysAsItIs(): void
+    {
+        $this->database('pgsql');
+        $pooled = new PooledConnection($this->dsn('pgsql'), $this->user('pgsql'));
+        $during = null;
+
+        new PdoStore($pooled, $this->table)->transactional(static function () use ($pooled, &$during): void {
+            $during = self::column($pooled, 'SHOW default_transaction_read_only');
+        });
+
+        self::assertSame(['off'], $during);
+    }
+
+    #[Test]
+    #[TestWith([PDO::ERRMODE_EXCEPTION])]
+    #[TestWith([PDO::ERRMODE_SILENT])]
+    public function aSessionThatTheServerEndedIsAStoreThatIsUnavailable(int $mode): void
+    {
+        $other = $this->database('pgsql');
+        $pdo = $this->connect('pgsql');
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, $mode);
+        $store = new PdoStore($pdo, $this->table);
+        $idempotency = new Idempotency($store);
+        $claim = $store->transactional(fn(): Claim => $this->begin($idempotency, 'order 7'));
+        $process = self::column($pdo, 'SELECT pg_backend_pid()')[0] ?? null;
+        self::assertIsInt($process);
+        $other->exec("SELECT pg_terminate_backend({$process})");
+
+        foreach ([static fn(): mixed => $store->transactional(static fn(): bool => true), static fn(): bool => $idempotency->abandon($claim)] as $step) {
+            try {
+                $step();
+                self::fail('there is no session');
+            } catch (StoreUnavailableException $failure) {
+                self::assertSame($mode === PDO::ERRMODE_EXCEPTION, $failure->getPrevious() instanceof PDOException);
+            }
+        }
+
+        $this->connections = ['pgsql0' => $other];
+        self::assertSame(1, $this->rows($other), 'the key is still there');
+    }
+
+    /** PostgreSQL answers nothing but 25P02 in a transaction that it gave up, and it is one. */
+    #[Test]
+    #[Group('fail-closed')]
+    #[TestWith([PDO::ERRMODE_EXCEPTION])]
+    #[TestWith([PDO::ERRMODE_SILENT])]
+    public function aKeyIsNotGivenBackInATransactionThatPostgresGaveUp(int $mode): void
+    {
+        $pdo = $this->database('pgsql');
+        $idempotency = new Idempotency(new PdoStore($pdo, $this->table));
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
+        $pdo->beginTransaction();
+        $claim = $this->begin($idempotency, 'order 7');
+        $pdo->exec('INSERT INTO a_table_that_is_not_there VALUES (1)');
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, $mode);
+
+        $this->expectExceptionObject(TransactionBoundaryException::releaseInside());
+
+        $idempotency->abandon($claim);
     }
 
     #[Test]

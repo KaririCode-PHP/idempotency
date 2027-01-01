@@ -39,8 +39,8 @@ final class SpecConformanceTest extends TestCase
     /** The families of kariricode/exception the failures of this package belong to (ADR-004). */
     private const array FAMILIES = [ConfigurationException::class, ProtocolException::class, RuntimeException::class];
 
-    /** The types only the package itself uses: the codecs of the stored records, the parser of the field and the default clock (ADR-002, ADR-003). */
-    private const array INTERNAL = ['Core/Store/EntryCodec.php', 'Core/SystemClock.php', 'Integration/Http/KeyField.php', 'Integration/Http/ResponseRecord.php'];
+    /** The types only the package itself uses: the codecs of the stored records, the transaction of a work, the parser of the field and the default clock (ADR-002, ADR-003). */
+    private const array INTERNAL = ['Core/Store/EntryCodec.php', 'Core/Store/GuardedTransaction.php', 'Core/SystemClock.php', 'Integration/Http/KeyField.php', 'Integration/Http/ResponseRecord.php'];
 
     /** ARFA 1.3 E-003: the enums whose values an outside contract reads, the error codes. */
     private const array BACKED_ENUMS = ['Exception/IdempotencyCode.php'];
@@ -49,9 +49,9 @@ final class SpecConformanceTest extends TestCase
      * The classes that hold mutable state, each with its decision record:
      * the memory store keeps the keys of one process, which is what it is
      * for (ADR-002), and the store in a transaction knows what the work that
-     * it runs claimed (ADR-006).
+     * it runs claimed, and how its connection was before (ADR-006).
      */
-    private const array MUTABLE = ['Core/Store/InMemoryStore.php', 'Core/Store/PdoStore.php'];
+    private const array MUTABLE = ['Core/Store/GuardedTransaction.php', 'Core/Store/InMemoryStore.php', 'Core/Store/PdoStore.php'];
 
     /**
      * Where each namespace from outside the package may be imported (§31):
@@ -97,7 +97,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(24, self::types(), 'src/ holds the 24 types of SPEC-001 §2');
+        self::assertCount(25, self::types(), 'src/ holds the 25 types of SPEC-001 §2');
     }
 
     #[Test]

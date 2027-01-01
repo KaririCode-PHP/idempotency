@@ -111,6 +111,33 @@ a migration, for PostgreSQL, MySQL, MariaDB and SQLite.
   a deadlock, or by its limit of time. Both are 5540, nothing ran, and the
   request can be sent again.
 
+## Amendment: what comes after the end of a transaction (1.3.0)
+
+Outside MySQL and MariaDB a second request could take the key between the end
+of the transaction and the return of the work, and what both wrote stayed.
+`Core\Store\GuardedTransaction` now holds the connection until the work returned:
+
+- **PostgreSQL** gets `default_transaction_read_only = on`, and the transaction
+  of the work begins as `READ WRITE`. What follows its end fails with SQLSTATE
+  25006, in a new transaction too. The setting is committed before the work,
+  because a rollback would take it back.
+- **SQLite** gets `locking_mode = EXCLUSIVE` after the first claim, so the
+  connection keeps its lock for writing when the transaction ends. Another
+  request waits, and finds the key interrupted. In WAL mode SQLite gives that
+  lock back, and asks for the whole file at the next write: it fails while
+  another connection has the file open.
+
+The keys stay without a result on both, as before. A persistent connection would
+carry the setting to another request if the process died, and a pooler to another
+client, so neither is touched: PDO says which process it connected to, and behind
+a pooler `pg_backend_pid()` is another one. There the limit of SPEC-001 §6 stays.
+Each transaction costs three statements more on PostgreSQL, and each one with a
+claim three on SQLite, which need no network.
+
+`release()` asks the server before it says that a transaction is open. PDO also
+takes a PostgreSQL session that was lost for one in a transaction, and the advice
+to roll back was wrong there.
+
 ## Alternatives Considered
 
 - **A longer time to live.** Rejected: it moves the day on which the request
