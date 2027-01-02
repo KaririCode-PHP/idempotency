@@ -39,7 +39,7 @@
         "psr/http-server-middleware": "^1.0"
     },
     "require-dev": {
-        "kariricode/http": "^6.1.0"
+        "kariricode/http": "^6.1.0 || ^7.0"
     },
     "suggest": {
         "ext-pdo": "PdoStore: PostgreSQL, MySQL, MariaDB or SQLite 3.24 or later, for a key that commits with the effect it guards",
