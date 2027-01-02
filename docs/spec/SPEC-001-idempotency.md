@@ -211,6 +211,11 @@ whose state is what it is for (ADR-002); nothing holds static state
   SQLite; on PostgreSQL behind a pooler; and on SQLite in WAL mode, when the other
   request ended and closed its connection before the work wrote again. A work that
   begins a transaction of its own and says that it may write is not held either.
+- **An old snapshot in MariaDB.** From 11.6.2 on (`innodb_snapshot_isolation`) a
+  transaction that read before another one committed the same key is refused with
+  5540 when it asks for it. Nothing ran, and the same request in a new transaction
+  gets the kept result. The middleware asks for the key first, so this needs an
+  application that reads before it.
 - **The memory store** keeps the keys of one process: workers or nodes that
   do not share it run a retry again.
 - **The field.** A key holds only the characters of its format, so a String

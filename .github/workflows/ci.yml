@@ -176,6 +176,48 @@ jobs:
       - name: The suites
         run: composer test
 
+  mariadb:
+    name: PdoStore on MariaDB 11.8, which locks no row that changed after the snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24 # 11.8
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: idempotency
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      IDEMPOTENCY_MYSQL: 'mysql:host=127.0.0.1;port=3306;dbname=idempotency'
+      IDEMPOTENCY_MYSQL_USER: root
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, pdo_mysql
+          coverage: none
+          tools: none
+
+      - name: Install runtime and KaririCode HTTP from composer.lock
+        run: composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-plugins
+
+      - name: Install signed, attested DevKit
+        env:
+          KCODE_GITHUB_API_TOKEN: ${{ github.token }}
+        run: bash tools/ci/install-admitted-devkit.sh
+
+      - name: Install the toolchain pinned in devkit.php
+        run: kcode init
+
+      - name: The suites
+        run: composer test
+
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'

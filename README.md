@@ -586,7 +586,7 @@ requirements the package touches, with the tests behind them:
 |---|---|
 | PHP | 8.4, 8.5 |
 | Redis | 5.0 and later, with ext-redis 6.0 and later |
-| SQL, through PDO | PostgreSQL, MySQL and MariaDB, and SQLite 3.24 and later. CI runs PostgreSQL 16 and 17, MySQL 8.4 and MariaDB 10.11 |
+| SQL, through PDO | PostgreSQL, MySQL and MariaDB, and SQLite 3.24 and later. CI runs PostgreSQL 16 and 17, MySQL 8.4, and MariaDB 10.11 and 11.8 |
 | PSR | PSR-7 2.0, PSR-15 1.0, PSR-17 1.1, PSR-20 1.0 |
 
 Releases follow Semantic Versioning: the `@api` types keep their signatures
