@@ -136,7 +136,7 @@ Install KaririCode HTTP alongside Idempotency to run this example in a new
 project:
 
 ```bash
-composer require kariricode/idempotency kariricode/http:^6.1
+composer require kariricode/idempotency "kariricode/http:^6.1 || ^7.0"
 ```
 
 Save the PHP below as `orders.php` and run `php orders.php`. The middleware

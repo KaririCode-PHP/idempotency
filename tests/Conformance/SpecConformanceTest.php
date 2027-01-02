@@ -550,7 +550,7 @@ final class SpecConformanceTest extends TestCase
         );
         // The KaririCode implementation used to test the PSR edge, never a QA tool:
         // the toolchain comes from devkit.php.
-        self::assertSame(['kariricode/http' => '^6.1.0'], self::at($composer, 'require-dev'));
+        self::assertSame(['kariricode/http' => '^6.1.0 || ^7.0'], self::at($composer, 'require-dev'));
         self::assertSame(['ext-pdo', 'ext-redis'], array_keys((array) self::at($composer, 'suggest')));
         self::assertSame(
             ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 1], 'spec' => '4.11.0', 'error-code-range' => 'IDEM 5500–5599'],

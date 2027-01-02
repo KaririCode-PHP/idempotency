@@ -23,6 +23,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `PdoStore::release()` fails with `IDEM_5540` and the cause when PostgreSQL has ended the session. It threw
   `IDEM_5521` and asked to roll back a transaction that was not there.
 
+### Tests
+
+- The development requirement on `kariricode/http` accepts 7.0 beside 6.x. The middleware uses only PSR-7,
+  PSR-15 and PSR-17, so nothing that 7.0 changes reaches it.
+
 ## [1.2.0] — 2026-12-28
 
 ### Changed
