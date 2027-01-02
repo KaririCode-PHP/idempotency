@@ -42,6 +42,7 @@ response but the three answers of §5.
 | `Enum\Outcome` | `@api` | Acquired, Replayed, Outstanding, Mismatched, Expired, Interrupted |
 | `Integration\Http\IdempotencyMiddleware` | `@api` | the field at the PSR-15 edge |
 | `Integration\Http\KeyField`, `ResponseRecord` | `@internal` | the parser of the field; a response as a payload |
+| `Provider\IdempotencyServiceProvider` | `@api` | the services above in a container of kariricode/contract |
 | `Exception\IdempotencyCode`, `IdempotencyException` and 6 final exceptions | `@api` | §7 |
 
 Every class is `final readonly` but the exceptions and `InMemoryStore`,
@@ -175,6 +176,12 @@ whose state is what it is for (ADR-002); nothing holds static state
   `Proxy-Connection`, `Set-Cookie`, `TE`, `Trailer`, `Transfer-Encoding` and
   `Upgrade`; a payload of another shape MUST be refused with 5541
   (ResponseRecordTest).
+- `IdempotencyServiceProvider` MUST bind the store, `Idempotency` and the
+  middleware without resolving any of them. A store that is given with a
+  transaction MUST be built again each time it is asked for, and any other once.
+  The scope MUST get the request and the container. A container without the PSR-17
+  factories of responses and streams MUST be refused with 5570
+  (IdempotencyServiceProviderTest).
 
 ## 6. Known limits
 
@@ -204,6 +211,11 @@ whose state is what it is for (ADR-002); nothing holds static state
   SQLite; on PostgreSQL behind a pooler; and on SQLite in WAL mode, when the other
   request ended and closed its connection before the work wrote again. A work that
   begins a transaction of its own and says that it may write is not held either.
+- **An old snapshot in MariaDB.** From 11.6.2 on (`innodb_snapshot_isolation`) a
+  transaction that read before another one committed the same key is refused with
+  5540 when it asks for it. Nothing ran, and the same request in a new transaction
+  gets the kept result. The middleware asks for the key first, so this needs an
+  application that reads before it.
 - **The memory store** keeps the keys of one process: workers or nodes that
   do not share it run a retry again.
 - **The field.** A key holds only the characters of its format, so a String

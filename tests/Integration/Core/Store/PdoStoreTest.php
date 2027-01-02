@@ -838,6 +838,10 @@ final class PdoStoreTest extends TestCase
         $one = new Idempotency(new PdoStore($first, $this->table));
         $two = new Idempotency(new PdoStore($second, $this->table));
 
+        if (self::refusesAnOldSnapshot($second)) {
+            $second->exec('SET SESSION innodb_snapshot_isolation = OFF');
+        }
+
         $second->beginTransaction();
         self::assertSame(0, $this->books($second), 'MySQL keeps what this reads for the rest of the transaction');
 
@@ -847,6 +851,55 @@ final class PdoStoreTest extends TestCase
 
         self::assertSame(Outcome::Replayed, $this->begin($two, 'order 7')->outcome);
         $second->commit();
+    }
+
+    /**
+     * MariaDB 11.6.2 and later lock no row that changed after the first read of the transaction. They roll all of it
+     * back with the error 1020, and the client of PDO hears nothing of that.
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    public function aTransactionThatMariaDbGaveUpForAnOldSnapshotLeavesNothingAndRunsAgain(): void
+    {
+        $first = $this->database('mysql');
+        $second = $this->connect('mysql');
+
+        if (!self::refusesAnOldSnapshot($second)) {
+            self::markTestSkipped('This server locks a row that changed after the first read.');
+        }
+
+        $store = new PdoStore($second, $this->table);
+        $two = new Idempotency($store);
+        $insert = 'INSERT INTO ' . $this->table . "_books (title) VALUES ('Sertao')";
+        $order = fn(): string => $store->transactional(function () use ($first, $second, $two, $insert): string {
+            $this->books($second);
+            $first->exec('INSERT INTO ' . $this->table . "_books (title) VALUES ('Cais')");
+            $claim = $this->begin($two, 'order 7');
+            $second->exec($insert);
+
+            try {
+                $second->exec('UPDATE ' . $this->table . "_books SET title = 'Vidas' WHERE title = 'Cais'");
+            } catch (PDOException $changed) {
+                self::assertSame(1020, $changed->errorInfo[1] ?? null);
+                $second->exec($insert); // a handler that goes on
+            }
+
+            $two->complete($claim, 'book 1');
+
+            return 'done';
+        });
+
+        try {
+            $order();
+            self::fail('MariaDB gave the transaction up.');
+        } catch (TransactionBoundaryException $refused) {
+            self::assertSame(TransactionBoundaryException::keyLost()->getMessage(), $refused->getMessage());
+        }
+
+        self::assertSame(1, $this->books($first), 'only the one of the other connection');
+        $second->beginTransaction();
+        self::assertSame(Outcome::Acquired, $this->begin($two, 'order 7')->outcome, 'the key is free');
+        $second->rollBack();
     }
 
     #[Test]
@@ -1006,6 +1059,18 @@ final class PdoStoreTest extends TestCase
         }
 
         usleep(100_000);
+    }
+
+    private static function refusesAnOldSnapshot(PDO $pdo): bool
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            return false;
+        }
+
+        $setting = $pdo->query("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'");
+        self::assertNotFalse($setting);
+
+        return $setting->fetchColumn(1) === 'ON';
     }
 
     /** @phpstan-impure */

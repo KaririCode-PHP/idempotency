@@ -37,6 +37,7 @@ Where each decision about `kariricode/idempotency` 1.2.0 is written down, and ho
 | [ADR-004](adr/ADR-004-exceptions-and-the-idem-code-block.md) | Which family each exception belongs to, and how the IDEM block is laid out |
 | [ADR-005](adr/ADR-005-instruction-lane.md) | How the speed of the request path is kept, with an instruction lane |
 | [ADR-006](adr/ADR-006-a-store-in-the-transaction-of-the-effect.md) | How a key commits with its effect, why time ends no key, and how another process recovers a request that was cut off |
+| [ADR-007](adr/ADR-007-a-service-provider-and-one-owner-of-the-transaction.md) | How a container gets the middleware, and who owns the transaction when the ORM writes the effect |
 | [SPEC-001](spec/SPEC-001-idempotency.md) | Normative behaviour: the types, the claims, the stores, the HTTP edge and the known limits |
 | [QD-V4110-COMPLIANCE](quality/QD-V4110-COMPLIANCE.md) | Gate results of 1.2.0 against Specification 4.11.0 |
 | [QD-V480](quality/QD-V480-COMPLIANCE.md) | Measured gate results of 1.1.1 against Specification 4.8.1 |
@@ -63,9 +64,10 @@ kariricode-idempotency/
 │   ├── Enum/                Outcome
 │   ├── Exception/           IdempotencyCode, IdempotencyException and six final exceptions
 │   ├── Integration/Http/    IdempotencyMiddleware, KeyField and ResponseRecord (@internal)
+│   ├── Provider/            IdempotencyServiceProvider
 │   └── ValueObject/         KeyFormat, IdempotencyKey, Entry, Claim
 ├── tests/
-│   ├── Unit/                the claims, the memory store, the codecs, the field, the middleware, the exceptions
+│   ├── Unit/                the claims, the memory store, the codecs, the field, the middleware, the provider, the exceptions
 │   ├── Integration/         RedisStore against Redis, PdoStore against SQLite, PostgreSQL, MySQL and MariaDB
 │   ├── Conformance/         Specification 4.11.0 rules over src/, §30 and §31, the code block registry
 │   └── Support/             a clock the tests move, a handler that counts

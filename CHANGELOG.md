@@ -6,8 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Provider\IdempotencyServiceProvider` binds the middleware, `Idempotency` and the store in a container of
+  `kariricode/contract`. The application gives it three closures: whose keys they are, where they are kept and,
+  for a store in the database of the effect, who owns the transaction
+  ([ADR-007](docs/adr/ADR-007-a-service-provider-and-one-owner-of-the-transaction.md)).
+
 ### Changed
 
+- **`kariricode/contract` ^3.0 is required**, for the provider. `kariricode/exception` installs it already. While
+  another package of a project asks for 2.x, Composer keeps 1.2.0.
 - **A `multipart/form-data` request whose body is empty and whose parsed body is an object is refused** with
   `IDEM_5570`, unless the middleware has a `fingerprint:` of its own. PSR-7 gives those fields as an array.
   The default fingerprint counted only the Content-Type, so another form with the same key and boundary got
@@ -15,6 +24,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The README asked an application with kariricode/orm on MySQL or MariaDB for the transaction of `PdoStore`. In it
+  no flush of the ORM runs, because PDO has one transaction for each connection. The owner is the session of the
+  ORM, on every database, from its release 8.3.0 on.
 - `PdoStore::transactional()` holds the connection until the work returned, also on PostgreSQL and SQLite.
   When the transaction ended under a work that went on, another request could take its key, and what both
   wrote stayed. PostgreSQL now refuses what comes after the end, and SQLite lets no other connection take

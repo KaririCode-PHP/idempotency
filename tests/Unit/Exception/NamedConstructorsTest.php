@@ -65,6 +65,7 @@ final class NamedConstructorsTest extends TestCase
         yield 'InvalidSettingException::transactionWithoutStore' => [static fn(): IdempotencyException => InvalidSettingException::transactionWithoutStore(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] A transaction rolls back no key of a store outside its database: give the middleware a store such as PdoStore, or no transaction.'];
         yield 'InvalidSettingException::formNotReadable' => [static fn(): IdempotencyException => InvalidSettingException::formNotReadable(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] The fields of a multipart form that was parsed into an object cannot be told: give the middleware a fingerprint of its own.'];
         yield 'InvalidSettingException::storeNotRecoverable' => [static fn(): IdempotencyException => InvalidSettingException::storeNotRecoverable(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] recover() needs a store that keeps a request that was cut off, such as PdoStore; this one gives its key back.'];
+        yield 'InvalidSettingException::serviceNotBound' => [static fn(): IdempotencyException => InvalidSettingException::serviceNotBound(), IdempotencyCode::InvalidSetting, Configuration::class, '[IDEM_5570] IdempotencyServiceProvider needs the PSR-17 factories of responses and streams in the container, each bound to its interface.'];
     }
 
     /**

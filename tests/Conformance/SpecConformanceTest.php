@@ -55,14 +55,16 @@ final class SpecConformanceTest extends TestCase
 
     /**
      * Where each namespace from outside the package may be imported (§31):
-     * kariricode/exception in the exceptions, PSR-20 in the core that reads
-     * the time, PSR-7, PSR-15 and PSR-17 at the HTTP edge, and nothing
+     * kariricode/exception in the exceptions, kariricode/contract in the
+     * provider, PSR-20 in the core that reads the time, PSR-7, PSR-15 and
+     * PSR-17 at the HTTP edge and in the provider that wires it, and nothing
      * else: the claims and the stores need no HTTP (ARFA 1.3 P4, ADR-001).
      */
     private const array IMPORTS = [
+        'KaririCode\\Contract' => ['Provider/'],
         'KaririCode\\Exception' => ['Exception/'],
         'Psr\\Clock' => ['Core/'],
-        'Psr\\Http' => ['Integration/Http/'],
+        'Psr\\Http' => ['Integration/Http/', 'Provider/'],
     ];
 
     private const array ADR_SECTIONS = ['Context', 'Decision', 'Consequences', 'Alternatives Considered', 'References'];
@@ -97,7 +99,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(25, self::types(), 'src/ holds the 25 types of SPEC-001 §2');
+        self::assertCount(26, self::types(), 'src/ holds the 26 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -526,7 +528,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = self::glob('/docs/adr/ADR-[0-9][0-9][0-9]-*.md');
-        self::assertCount(6, $adrs);
+        self::assertCount(7, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -539,14 +541,14 @@ final class SpecConformanceTest extends TestCase
     // ── Package metadata and supply chain ────────────────────────────────
 
     #[Test]
-    public function theRuntimeDependsOnTheExceptionPackageAndThePsrInterfacesAlone(): void
+    public function theRuntimeDependsOnTheContractTheExceptionsAndThePsrInterfacesAlone(): void
     {
         $composer = self::composer();
 
         self::assertSame(
-            ['php' => '^8.4', 'kariricode/exception' => '^3.0', 'psr/clock' => '^1.0', 'psr/http-factory' => '^1.1', 'psr/http-message' => '^2.0', 'psr/http-server-handler' => '^1.0', 'psr/http-server-middleware' => '^1.0'],
+            ['php' => '^8.4', 'kariricode/contract' => '^3.0', 'kariricode/exception' => '^3.0', 'psr/clock' => '^1.0', 'psr/http-factory' => '^1.1', 'psr/http-message' => '^2.0', 'psr/http-server-handler' => '^1.0', 'psr/http-server-middleware' => '^1.0'],
             self::at($composer, 'require'),
-            'Spec §31: the families of kariricode/exception and the interfaces of PSR-7, PSR-15, PSR-17 and PSR-20 (ADR-001, ADR-004)',
+            'Spec §31: the families of kariricode/exception, the container of kariricode/contract and the interfaces of PSR-7, PSR-15, PSR-17 and PSR-20 (ADR-001, ADR-004, ADR-007)',
         );
         // The KaririCode implementation used to test the PSR edge, never a QA tool:
         // the toolchain comes from devkit.php.
