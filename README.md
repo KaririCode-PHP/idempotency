@@ -108,6 +108,9 @@ happened. To limit how often a client may call, use
   [A request that was cut off](#a-request-that-was-cut-off)
 - **Any transport.** The same core serves queue consumers and commands, with a
   result you serialize as a string. [Without HTTP](#without-http)
+- **Service provider.** One file of the application says whose keys they are,
+  where they are kept and who commits them; a route names the middleware.
+  [In a container](#in-a-container)
 - **Times you choose.** How long a result is kept, up to 30 days, and how long a
   running request holds its key, up to one day.
   [Keys, scopes and fingerprints](#keys-scopes-and-fingerprints)
@@ -117,8 +120,8 @@ happened. To limit how often a client may call, use
 
 ## Requirements
 
-PHP ^8.4, `kariricode/exception` ^3.0, and the interfaces of PSR-7, PSR-15,
-PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
+PHP ^8.4, `kariricode/contract` ^3.0, `kariricode/exception` ^3.0, and the interfaces
+of PSR-7, PSR-15, PSR-17 and PSR-20. For `RedisStore`: ext-redis 6.0 or later and Redis 5.0 or
 later. For `PdoStore`: ext-pdo with the driver of PostgreSQL, MySQL, MariaDB or
 SQLite 3.24 or later. The core and middleware depend only on their contracts, not an HTTP
 implementation. The runnable example and tests use
@@ -228,6 +231,41 @@ Link: <https://developer.example.com/idempotency>; rel="describedby"
 | a key whose request was cut off, and that `PdoStore` holds until it is settled | 409 |
 | a key used with another fingerprint | 422 |
 
+### In a container
+
+`IdempotencyServiceProvider` binds the middleware, `Idempotency` and the store in
+any container of `kariricode/contract`, such as that of an application on
+`kariricode/framework`. With `kariricode/orm` 8.4 the keys are rows beside the
+orders, and the session commits both:
+
+```php
+// illustrative: the container of an application with the providers of the ORM and of its tenants
+use KaririCode\Contract\DI\BindableContainer;
+use KaririCode\Idempotency\Core\Store\PdoStore;
+use KaririCode\Idempotency\Provider\IdempotencyServiceProvider;
+use KaririCode\ORM\Core\Connection\Connection;
+use KaririCode\ORM\Session;
+use KaririCode\Tenancy\Core\Registry\TenantRegistry;
+use Psr\Http\Message\ServerRequestInterface;
+
+new IdempotencyServiceProvider(
+    scope: static fn(ServerRequestInterface $request, BindableContainer $services): string => $services->get(TenantRegistry::class)->current()->id->value,
+    store: static fn(BindableContainer $services): PdoStore => new PdoStore($services->get(Connection::class)->nativeConnection()),
+    transaction: static fn(BindableContainer $services): Closure => $services->get(Session::class)->transactional(...),
+);
+```
+
+Then the route names `IdempotencyMiddleware::class` among its middleware, and the
+handler does not know that there are keys. The container needs the PSR-17
+factories of responses and streams under their interfaces.
+
+**One owner, one connection.** The transaction belongs to who writes the effect.
+With the ORM that is its session, on every database: PDO has one transaction for
+each connection, so a flush fails inside the one of `PdoStore`. A key on another
+connection is refused. A store with a transaction of its own, beside a handler
+that writes through another connection, is refused by nobody, and the order can
+stay without its key ([ADR-007](docs/adr/ADR-007-a-service-provider-and-one-owner-of-the-transaction.md)).
+
 ## Keys, scopes and fingerprints
 
 - **The key format** is what the API publishes and checks: `new
@@ -312,8 +350,9 @@ assert($add('Iracema') === 'Replayed');                       // the result, and
 assert($add('Senhora') === 'Mismatched');
 ```
 
-The effect must use the connection of the store; kariricode/orm takes the same
-`PDO`, and its own `transactional()` does the same. After the time to live the
+The effect must use the connection of the store. An application with kariricode/orm
+gives the store the `PDO` of the ORM, and the transaction is the one of its session
+([In a container](#in-a-container)). After the time to live the
 result is gone and the answer is `Expired`: the request ran, and does not run
 again. `eraseExpiredResults()` erases the results whose time ended.
 
@@ -324,8 +363,9 @@ refuses it, and SQLite lets no other connection take the key before the work
 returns; on both the key stays, `Interrupted`. Persistent connections, a pooler
 and the WAL mode of SQLite have
 [limits](docs/spec/SPEC-001-idempotency.md#6-known-limits). This is what
-`transactional()` of the store does. The one of kariricode/orm 8.2 does not, so on
-MySQL and MariaDB use the one of the store.
+`transactional()` of the store does. The session of kariricode/orm 8.3 and later
+does it in its own way: it sends nothing more in such a transaction, and its commit
+fails.
 
 Over `PdoStore` the middleware needs the same transaction, and is not built
 without it. A handler that writes and then answers 409 has its write rolled back
@@ -338,7 +378,7 @@ $middleware = new IdempotencyMiddleware(
     scope: static fn(ServerRequestInterface $request): string => (string) $request->getAttribute('principal'),
     responses: $psr17,
     streams: $psr17,
-    transaction: $store->transactional(...),                  // or, but for MySQL and MariaDB, the one of the ORM session
+    transaction: $store->transactional(...),                  // or the one of the ORM session, when the handler writes through the ORM
 );
 ```
 
@@ -462,6 +502,7 @@ with their reasons.
 | `src/ValueObject` | 4 | `KeyFormat`, `IdempotencyKey`, `Entry`, `Claim` |
 | `src/Enum` | 1 | `Outcome` |
 | `src/Integration/Http` | 3 | `IdempotencyMiddleware`, and the `KeyField` parser and `ResponseRecord` codec (`@internal`) |
+| `src/Provider` | 1 | `IdempotencyServiceProvider` |
 | `src/Exception` | 8 | `IdempotencyCode`, `IdempotencyException` and six final exceptions, one per code |
 | `tests` | — | Unit, Integration (the stores against Redis and the databases), Conformance, Support |
 
@@ -480,6 +521,7 @@ client ── Idempotency-Key: "…" ──▶ IdempotencyMiddleware (PSR-15) �
                                                                                   ├─ InMemoryStore (one process)
                                                                                   └─ PdoStore (the transaction of the effect)
 kariricode/exception ^3.0   family bases · IDEM 5500–5599
+kariricode/contract ^3.0    DI\BindableContainer · DI\ServiceProvider
 ```
 
 In the kariricode/framework pipeline the middleware goes after
@@ -506,7 +548,7 @@ throws.
 | IDEM_5521 | `TransactionBoundaryException` | Configuration | `claimOutside()`, `releaseInside()`, `endedByTheWork()`, `keyLost()`, `responseNotKept()`, `notRun()` |
 | IDEM_5540 | `StoreUnavailableException` | Runtime | `unreachable($previous)`, `statementFailed($previous)`, `keyVanished()`, `commandRejected()`, `malformedReply()` |
 | IDEM_5541 | `CorruptRecordException` | Runtime | `notAnEntry()`, `notAResponse()` |
-| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()`, `transactionMissing()`, `transactionWithoutStore()`, `formNotReadable()`, `storeNotRecoverable()` |
+| IDEM_5570 | `InvalidSettingException` | Configuration | `ttlOutOfRange()`, `lockOutOfRange()`, `lengthsOutOfRange()`, `methodsNotTokens()`, `documentationNotAbsolute()`, `prefixOutOfRules()`, `tableOutOfRules()`, `driverNotSupported()`, `transactionMissing()`, `transactionWithoutStore()`, `formNotReadable()`, `storeNotRecoverable()`, `serviceNotBound()` |
 
 ```php
 use KaririCode\Idempotency\Exception\IdempotencyCode;

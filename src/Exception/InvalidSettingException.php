@@ -117,4 +117,9 @@ final class InvalidSettingException extends ConfigurationException implements Id
     {
         return new self('recover() needs a store that keeps a request that was cut off, such as PdoStore; this one gives its key back.');
     }
+
+    public static function serviceNotBound(): self
+    {
+        return new self('IdempotencyServiceProvider needs the PSR-17 factories of responses and streams in the container, each bound to its interface.');
+    }
 }

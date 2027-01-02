@@ -103,8 +103,10 @@ a migration, for PostgreSQL, MySQL, MariaDB and SQLite.
   MariaDB.
 - A work that ends the transaction and begins another one itself can still commit
   what it wrote in between.
-- The `transactional()` of kariricode/orm 8.2 does not turn autocommit off. On
-  MySQL and MariaDB the application uses the one of the store.
+- The `transactional()` of kariricode/orm 8.2 does not turn autocommit off, and
+  the one of the store cannot hold a flush of the ORM. An application that writes
+  through the ORM on MySQL or MariaDB needs its release 8.3.0, which sends nothing
+  more in a transaction that the database gave up (ADR-007).
 - `Outcome` has two new cases. A `match` over it without a default has to say
   what they mean, although only a `TransactionalStore` answers them.
 - Two transactions that wait for the same key can be ended by the database as
